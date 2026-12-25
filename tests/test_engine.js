@@ -1773,6 +1773,124 @@ console.log('\n[Test] Hardware limits');
   console.log('  Passed!');
 }
 
+{
+  console.log('Test: Hardware preset accuracy fixes (YM7101 DAC, ZX BRIGHT lock, tile-aware dither, post-tile palette, palettes.json)');
+  const palettes = require('../assets/palettes/palettes.json');
+
+  // 1. Palette integrity: Atari 2600 NTSC (128 unique) and NES (54 unique)
+  assert.strictEqual(new Set(palettes.ATARI_2600_NTSC.map((c) => c.toLowerCase())).size, 128, 'ATARI_2600_NTSC must have all 128 unique colors');
+  assert.ok(palettes.ATARI_2600_NTSC.includes('#ecc878'), 'ATARI_2600_NTSC must include color $2E (#ecc878)');
+  assert.strictEqual(new Set(palettes.NES.map((c) => c.toLowerCase())).size, 54, 'NES must have all 54 safe unique 2C02 colors');
+
+  // 2. Mega Drive YM7101 non-linear 3-bit DAC levels
+  const allReds = Array.from({ length: 256 }, (_, i) => [i, 0, 0]);
+  const mdLevels = PixelatorEngine.snapPaletteDepth(allReds, '3-md').map((c) => c[0]);
+  assert.deepStrictEqual(mdLevels, [0, 52, 87, 116, 144, 172, 206, 255], '3-md depth must snap to exact YM7101 DAC levels');
+
+  // 3. ZX Spectrum BRIGHT lock: no 8x8 tile may mix normal (0xD8) and bright (0xFF) colors; black works with either
+  const zxPal = palettes.ZX_SPECTRUM;
+  const normSet = new Set(['0000d8', 'd80000', 'd800d8', '00d800', '00d8d8', 'd8d800', 'd8d8d8']);
+  const brightSet = new Set(['0000ff', 'ff0000', 'ff00ff', '00ff00', '00ffff', 'ffff00', 'ffffff']);
+  const zxSrc = new MockCanvas(16, 8);
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 16; x++) {
+      // Left 8x8 tile: mix of normal red (#d80000) and bright yellow (#ffff00) -> must lock to one brightness group
+      // Right 8x8 tile: black (#000000) and bright cyan (#00ffff) -> legal bright cell
+      const col = x < 8
+        ? (x < 4 ? [0xd8, 0, 0, 255] : [0xff, 0xff, 0, 255])
+        : (x < 12 ? [0, 0, 0, 255] : [0, 0xff, 0xff, 255]);
+      zxSrc._data.set(col, (y * 16 + x) * 4);
+    }
+  }
+  const zxRes = PixelatorEngine.process(zxSrc, {
+    pixelate: 1,
+    paletteMode: 'preset',
+    customPalette: zxPal,
+    tileSize: 8,
+    tileColors: 2,
+    tileBrightLock: true,
+    ditherType: 'bayer4',
+    ditherAmount: 0.8
+  });
+  const zxData = zxRes.subCanvas._data;
+  for (let tx = 0; tx < 16; tx += 8) {
+    let hasNorm = false, hasBright = false;
+    const cellCols = new Set();
+    for (let y = 0; y < 8; y++) {
+      for (let x = tx; x < tx + 8; x++) {
+        const i = (y * 16 + x) * 4;
+        const hex = [zxData[i], zxData[i + 1], zxData[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+        cellCols.add(hex);
+        if (normSet.has(hex)) hasNorm = true;
+        if (brightSet.has(hex)) hasBright = true;
+      }
+    }
+    assert.ok(cellCols.size <= 2, `ZX cell at x=${tx} must have <= 2 colors`);
+    assert.ok(!(hasNorm && hasBright), `ZX cell at x=${tx} must not mix normal and bright colors`);
+  }
+  // Right cell should preserve both black and bright cyan
+  assert.deepStrictEqual(Array.from(zxData.slice(8 * 4, 8 * 4 + 3)), [0, 0, 0], 'Black survives in bright ZX cell');
+  assert.deepStrictEqual(Array.from(zxData.slice(12 * 4, 12 * 4 + 3)), [0, 255, 255], 'Bright cyan survives with black in ZX cell');
+
+  // 4. Tile-aware dithering: dithers inside each tile's legal colors without breaking tile constraints
+  // Palette has [black, white, illegalMidGray]; tileForeground=2 forbids index 2 in foreground so each tile
+  // must use only {black, white} while dithering a mid-gray [128,128,128] patch cleanly for Bayer and error diffusion
+  for (const dt of ['bayer4', 'floyd', 'atkinson']) {
+    const dSrc = new MockCanvas(16, 8);
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 16; x++) {
+        // Left tile: black (sets universal backdrop); Right tile: solid mid-gray [128,128,128]
+        dSrc._data.set(x < 8 ? [0, 0, 0, 255] : [128, 128, 128, 255], (y * 16 + x) * 4);
+      }
+    }
+    const dRes = PixelatorEngine.process(dSrc, {
+      pixelate: 1,
+      paletteMode: 'preset',
+      customPalette: ['#000000', '#ffffff', '#808080'],
+      tileSize: 8,
+      tileColors: 2,
+      tileSharedColor: true,
+      tileForeground: 2,
+      ditherType: dt,
+      ditherAmount: 1.0
+    });
+    const rightCols = new Set();
+    for (let y = 0; y < 8; y++) {
+      for (let x = 8; x < 16; x++) {
+        const i = (y * 16 + x) * 4;
+        rightCols.add(Array.from(dRes.subCanvas._data.slice(i, i + 3)).join(','));
+      }
+    }
+    assert.ok(!rightCols.has('128,128,128'), `Tile-aware ${dt} must never emit forbidden foreground color #808080`);
+    assert.strictEqual(rightCols.size, 2, `Tile-aware ${dt} on mid-gray should mix exactly 2 legal colors (got ${rightCols.size})`);
+    assert.ok(rightCols.has('0,0,0') && rightCols.has('255,255,255'), `Tile-aware ${dt} on mid-gray should dither between black and white`);
+  }
+
+  // 5. Post-tile-limit paletteCount & pixelAspect reported on result
+  const gbcSrc = new MockCanvas(32, 16);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 32; x++) {
+      gbcSrc._data.set([(x * 8) % 256, (y * 16) % 256, ((x + y) * 11) % 256, 255], (y * 32 + x) * 4);
+    }
+  }
+  const gbcRes = PixelatorEngine.process(gbcSrc, {
+    pixelate: 1,
+    pixelAspect: 8 / 7,
+    paletteMode: 'adaptive',
+    paletteColors: 256,
+    colorDepth: 5,
+    tileSize: 8,
+    tileColors: 4,
+    tilePalettes: 2,
+    ditherType: 'sierra-3',
+    ditherAmount: 0.5
+  });
+  assert.ok(gbcRes.paletteCount <= 8, `Post-tile paletteCount must reflect tile-limited colors (<= 8, got ${gbcRes.paletteCount})`);
+  assert.strictEqual(gbcRes.palette.length, gbcRes.paletteCount, 'palette.length must match paletteCount');
+  assert.strictEqual(gbcRes.pixelAspect, 8 / 7, 'result must expose pixelAspect');
+  console.log('  Passed!');
+}
+
 console.log('All unit tests passed successfully!');
 
 

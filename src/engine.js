@@ -1353,10 +1353,30 @@
     return hexList.length > 0 ? hexList : ['#000000'];
   }
 
-  // Snap palette channels to the hardware's bits per channel (e.g. SMS 2, SNES/GBC 5), dropping duplicates
+  // Hardware-measured non-linear DAC levels per channel (e.g. Mega Drive YM7101 3-bit DAC)
+  const HARDWARE_DEPTH_LEVELS = {
+    '3-md': [0, 52, 87, 116, 144, 172, 206, 255]
+  };
+
+  // Snap palette channels to hardware bits per channel (e.g. SMS 2, SNES/GBC 5) or a non-linear DAC table ('3-md'), dropping duplicates
   function snapPaletteDepth(palette, bits) {
-    const levels = (1 << bits) - 1;
-    const snap = (v) => Math.round(v / 255 * levels) * 255 / levels;
+    const customLevels = Array.isArray(bits) ? bits : HARDWARE_DEPTH_LEVELS[bits];
+    let snap;
+    if (customLevels && customLevels.length > 0) {
+      snap = (v) => {
+        let best = customLevels[0], bestD = Math.abs(v - best);
+        for (let i = 1; i < customLevels.length; i++) {
+          const d = Math.abs(v - customLevels[i]);
+          if (d < bestD) { bestD = d; best = customLevels[i]; }
+        }
+        return best;
+      };
+    } else {
+      const nBits = Number(bits);
+      if (!nBits || nBits <= 0) return palette.slice();
+      const levels = (1 << nBits) - 1;
+      snap = (v) => Math.round(v / 255 * levels) * 255 / levels;
+    }
     const seen = new Set();
     const out = [];
     for (const col of palette) {
@@ -1367,6 +1387,39 @@
       out.push(typeof col === 'string' ? snapped : hexToRgba(snapped).slice(0, 3));
     }
     return out;
+  }
+
+  // Split a palette into [normal, bright] attribute groups (ZX Spectrum ULA: shared black #000000 + 0xD8 normal vs 0xFF bright).
+  // Falls back to median Oklab lightness if a non-Spectrum palette doesn't split cleanly at max channel === 255.
+  function buildBrightGroups(palette) {
+    if (!palette || palette.length === 0) return null;
+    const black = [];
+    const normal = [];
+    const bright = [];
+    for (const col of palette) {
+      const [r, g, b] = typeof col === 'string' ? hexToRgba(col) : col;
+      if (r === 0 && g === 0 && b === 0) {
+        black.push(col);
+      } else if (Math.max(r, g, b) === 255) {
+        bright.push(col);
+      } else {
+        normal.push(col);
+      }
+    }
+    if (normal.length > 0 && bright.length > 0) {
+      return [black.concat(normal), black.concat(bright)];
+    }
+    const nonBlack = normal.concat(bright);
+    if (nonBlack.length < 2) return null;
+    const scored = nonBlack.map((col) => {
+      const [r, g, b] = typeof col === 'string' ? hexToRgba(col) : col;
+      return { col, L: rgbToOklab(r, g, b)[0] };
+    }).sort((a, b) => a.L - b.L);
+    const mid = Math.floor(scored.length / 2);
+    return [
+      black.concat(scored.slice(0, mid).map((s) => s.col)),
+      black.concat(scored.slice(mid).map((s) => s.col))
+    ];
   }
 
   function parseTileSize(tileSize, w) {
@@ -1392,12 +1445,13 @@
 
   // Hardware attribute limits: every tile is redrawn with at most tileColors colors.
   // tileSize may be a square number, a 'WxH' string / [w, h] pair (e.g. '4x8' for C64 multicolor),
-  // or 'row' for scanlines (Atari 2600 background + playfield color per line).
+  // or 'row' for scanlines (Atari 2600 4 color registers per scanline).
   // tilePalettes > 0 makes all tiles share that many palettes (GBC 8, NES 4), clustered k-means style;
   // sharedColor puts the image's most-used color in every palette (NES universal backdrop).
   // foreground (palette entries) limits every other tile color to that set (VIC-20 hi-res character colors 0-7).
+  // colorGroups (array of palette subsets) forces every tile's colors to come from one group (ZX Spectrum BRIGHT bit).
   // Colors are picked greedily to minimize Oklab error; transparent pixels are ignored.
-  function limitTileColors(buf, tileSize, tileColors, tilePalettes = 0, sharedColor = false, foreground = null) {
+  function limitTileColors(buf, tileSize, tileColors, tilePalettes = 0, sharedColor = false, foreground = null, colorGroups = null, outMeta = null) {
     const { width: w, height: h, data } = buf;
     const dims = parseTileSize(tileSize, w);
     if (!dims) return buf;
@@ -1426,6 +1480,16 @@
         }))]
       : null;
     const fgSet = fgIds ? new Set(fgIds) : null;
+
+    const groupIdArrays = colorGroups && colorGroups.length
+      ? colorGroups
+          .map((grp) => [...new Set(grp.map((c) => {
+            const [r, g, b] = typeof c === 'string' ? hexToRgba(c) : c;
+            return intern((r << 16) | (g << 8) | b);
+          }))])
+          .filter((grp) => grp.length > 0)
+      : null;
+    const groupSets = groupIdArrays && groupIdArrays.length ? groupIdArrays.map((g) => new Set(g)) : null;
 
     // Per-tile histograms of opaque colors stored as compact typed arrays
     const tiles = [];
@@ -1535,28 +1599,28 @@
 
     // Greedy palette (add the color that most lowers weighted error), then a k-medoids swap pass,
     // since greedy can lock in an in-between color. Candidates are the 64 most-used colors, or every
-    // allowed foreground color.
-    const buildPalette = (ids, wts) => {
-      const head = universal !== -1 ? [universal] : [];
+    // allowed foreground / group color.
+    const buildPaletteFromPool = (ids, wts, allowedIds, allowedSet, restrictHead = false) => {
+      const head = universal !== -1 && (!restrictHead || !allowedSet || allowedSet.has(universal)) ? [universal] : [];
       const slots = tileColors - head.length;
       if (slots <= 0) return head;
 
       const keys = [];
       const fWtsList = [];
       for (let i = 0; i < ids.length; i++) {
-        if (ids[i] !== universal) {
+        if (head.length === 0 || ids[i] !== head[0]) {
           keys.push(ids[i]);
           fWtsList.push(wts[i]);
         }
       }
-      if (keys.length <= slots && (!fgSet || keys.every((k) => fgSet.has(k)))) return head.concat(keys);
+      if (keys.length <= slots && (!allowedSet || keys.every((k) => allowedSet.has(k)))) return head.concat(keys);
 
-      const pool = fgIds ? fgIds.filter((k) => k !== universal) : keys;
+      const pool = allowedIds ? allowedIds.filter((k) => head.length === 0 || k !== head[0]) : keys;
       const H = keys.length, C = pool.length;
       if (C === 0) return head;
       const fWts = new Float64Array(fWtsList);
 
-      const cand = fgIds
+      const cand = allowedIds
         ? Array.from({ length: C }, (_, i) => i)
         : Array.from({ length: H }, (_, i) => i).sort((a, b) => fWts[b] - fWts[a]).slice(0, 64);
       const M = cand.length;
@@ -1574,7 +1638,7 @@
       const base = new Float64Array(H);
       const curMin = new Float64Array(H);
       for (let j = 0; j < H; j++) {
-        const b = universal !== -1 ? dist(keys[j], universal) : Infinity;
+        const b = head.length > 0 ? dist(keys[j], head[0]) : Infinity;
         base[j] = b;
         curMin[j] = b;
       }
@@ -1662,6 +1726,28 @@
       return out;
     };
 
+    const buildPalette = (ids, wts) => {
+      if (!groupIdArrays || groupIdArrays.length === 0) {
+        return buildPaletteFromPool(ids, wts, fgIds, fgSet);
+      }
+      let bestPal = null;
+      let bestErr = Infinity;
+      for (let g = 0; g < groupIdArrays.length; g++) {
+        const grpIds = fgSet ? groupIdArrays[g].filter((id) => fgSet.has(id)) : groupIdArrays[g];
+        if (grpIds.length === 0) continue;
+        const grpSet = fgSet ? new Set(grpIds) : groupSets[g];
+        const pal = buildPaletteFromPool(ids, wts, grpIds, grpSet, true);
+        if (pal.length === 0) continue;
+        const err = cost(ids, wts, pal);
+        if (err < bestErr) {
+          bestErr = err;
+          bestPal = pal;
+          if (err === 0) break;
+        }
+      }
+      return bestPal || [];
+    };
+
     if (tilePalettes > 0) {
       // Farthest-first init: start from the global palette, then seed from the worst-served tile
       const palettes = [buildPalette(globalIds, globalWts)];
@@ -1720,10 +1806,40 @@
       }
       for (let i = 0; i < tiles.length; i++) tiles[i].pal = palettes[assign[i]];
     } else {
-      // With a shared backdrop, a tile that already fits still has to spend a slot on it
+      // With a shared backdrop or attribute group, a tile that fits tileColors may still violate the rule
       for (const t of tiles) {
-        t.pal = universal === -1 && !fgIds && t.ids.length <= tileColors ? null : buildPalette(t.ids, t.wts);
+        const fitsGroup = !groupSets || groupSets.some((gs) => {
+          for (let i = 0; i < t.ids.length; i++) if (!gs.has(t.ids[i])) return false;
+          return true;
+        });
+        t.pal = universal === -1 && !fgIds && fitsGroup && t.ids.length <= tileColors
+          ? null
+          : buildPalette(t.ids, t.wts);
       }
+    }
+
+    if (outMeta) {
+      const idToRgb = (id) => {
+        const key = idToKey[id];
+        return [key >> 16, (key >> 8) & 255, key & 255];
+      };
+      const palCache = new Map();
+      const rgbPalFor = (ids) => {
+        let arr = palCache.get(ids);
+        if (!arr) {
+          arr = Array.from(ids, idToRgb);
+          palCache.set(ids, arr);
+        }
+        return arr;
+      };
+      outMeta.tw = tw;
+      outMeta.th = th;
+      outMeta.cols = Math.ceil(w / tw);
+      outMeta.tilePalettes = tiles.map((t) => {
+        if (t.pal && t.pal.length > 0) return rgbPalFor(t.pal);
+        if (t.ids.length > 0) return Array.from(t.ids, idToRgb);
+        return null;
+      });
     }
 
     const remapKey = new Int32Array(U);
@@ -3054,6 +3170,320 @@
     return outCanvas;
   }
 
+  // Tile-aware dithering: applies Bayer or linear-light error diffusion while constraining every pixel
+  // strictly to its tile's legal hardware sub-palette (so dithering never breaks hardware tile/attribute rules).
+  function quantizeWithTilePalettes(buf, tileMeta, options = {}) {
+    if (!tileMeta || !tileMeta.tilePalettes || tileMeta.tilePalettes.length === 0) return buf;
+
+    const requestedDither = options.ditherType || (options.paletteDither ? 'floyd' : 'none');
+    let ditherAmount = 1.0;
+    if (options.ditherAmount !== undefined) {
+      ditherAmount = Number(options.ditherAmount);
+    } else if (requestedDither !== 'none') {
+      ditherAmount = 0.8;
+    }
+    const ditherType = ditherAmount <= 0 ? 'none' : requestedDither;
+    const colorMetric = options.colorMetric === 'redmean' ? 'redmean' : (options.colorMetric === 'ciede2000' ? 'ciede2000' : 'oklab');
+
+    const { tw, th, cols: tileCols, tilePalettes } = tileMeta;
+    const w = buf.width;
+    const h = buf.height;
+    const data = buf.data;
+
+    let bayerMatrix = null;
+    let bayerMask = 0;
+    let bayerShift = 0;
+    if (ditherType === 'bayer2') {
+      bayerMatrix = BAYER_2; bayerMask = 1; bayerShift = 1;
+    } else if (ditherType === 'bayer4') {
+      bayerMatrix = BAYER_4; bayerMask = 3; bayerShift = 2;
+    } else if (ditherType === 'bayer8') {
+      bayerMatrix = BAYER_8; bayerMask = 7; bayerShift = 3;
+    }
+
+    const tmpLab = new Float64Array(3);
+    const target = new Float64Array(3);
+    const mix = new Float64Array(3);
+    const palObjMap = new Map();
+
+    const buildPalObj = (rgbList) => {
+      if (!rgbList || rgbList.length === 0) return null;
+      const key = rgbList.map((c) => c[0] + ',' + c[1] + ',' + c[2]).join(';');
+      let obj = palObjMap.get(key);
+      if (obj) return obj;
+
+      const precomputed = precomputePaletteOklab(rgbList);
+      const P = precomputed.length;
+      const palL = new Float64Array(P);
+      const palA = new Float64Array(P);
+      const palB = new Float64Array(P);
+      for (let i = 0; i < P; i++) {
+        palL[i] = precomputed[i].L;
+        palA[i] = precomputed[i].a;
+        palB[i] = precomputed[i].b;
+      }
+      const precomputedLab = colorMetric === 'ciede2000' ? precomputePaletteLab(rgbList) : null;
+      const cache = new Map();
+
+      const closestIdx = (r, g, b) => {
+        if (P === 1) return 0;
+        const ir = Math.max(0, Math.min(255, Math.round(r)));
+        const ig = Math.max(0, Math.min(255, Math.round(g)));
+        const ib = Math.max(0, Math.min(255, Math.round(b)));
+        if (colorMetric === 'redmean') {
+          let bestDist = Infinity, bestIdx = 0;
+          for (let i = 0; i < P; i++) {
+            const rgb = precomputed[i].rgb;
+            const d = colorDistSq(ir, ig, ib, rgb[0], rgb[1], rgb[2]);
+            if (d < bestDist) { bestDist = d; bestIdx = i; if (d === 0) break; }
+          }
+          return bestIdx;
+        }
+        const cKey = (ir << 16) | (ig << 8) | ib;
+        const cached = cache.get(cKey);
+        if (cached !== undefined) return cached;
+        let bestDist = Infinity, bestIdx = 0;
+        if (colorMetric === 'ciede2000') {
+          const [L, a, b_] = rgbToLab(ir, ig, ib);
+          for (let i = 0; i < P; i++) {
+            const p = precomputedLab[i];
+            const d = ciede2000(L, a, b_, p.L, p.a, p.b);
+            if (d < bestDist) { bestDist = d; bestIdx = i; if (d === 0) break; }
+          }
+        } else {
+          linearToLmsInto(sRGBtoLinear[ir], sRGBtoLinear[ig], sRGBtoLinear[ib], tmpLab);
+          lmsToOklabInto(tmpLab[0], tmpLab[1], tmpLab[2], tmpLab);
+          const L = tmpLab[0], a = tmpLab[1], b_ = tmpLab[2];
+          for (let i = 0; i < P; i++) {
+            const dL = L - palL[i], da = a - palA[i], db = b_ - palB[i];
+            const d = dL * dL + da * da + db * db;
+            if (d < bestDist) { bestDist = d; bestIdx = i; if (d === 0) break; }
+          }
+        }
+        cache.set(cKey, bestIdx);
+        return bestIdx;
+      };
+
+      const findClosest = (r, g, b) => precomputed[closestIdx(r, g, b)].rgb;
+      obj = { precomputed, P, closestIdx, findClosest, bayerPlanFor: null };
+
+      if (bayerMatrix !== null) {
+        const PLAN_SIZE = bayerMatrix.length;
+        const K = Math.min(8, P);
+        const linPal = new Float64Array(P * 3);
+        const lmsPal = new Float64Array(P * 3);
+        const luma = new Float64Array(P);
+        for (let i = 0; i < P; i++) {
+          const rgb = precomputed[i].rgb;
+          for (let c = 0; c < 3; c++) linPal[i * 3 + c] = sRGBtoLinear[rgb[c]];
+          linearToLmsInto(linPal[i * 3], linPal[i * 3 + 1], linPal[i * 3 + 2], lmsPal, i * 3);
+          luma[i] = 0.2126 * linPal[i * 3] + 0.7152 * linPal[i * 3 + 1] + 0.0722 * linPal[i * 3 + 2];
+        }
+        const nearIdx = new Int32Array(K);
+        const nearDist = new Float64Array(K);
+        const plans = new Map();
+
+        const selectNearest = (distFn) => {
+          let filled = 0;
+          for (let i = 0; i < P; i++) {
+            const d = distFn(i);
+            if (filled === K && d >= nearDist[K - 1]) continue;
+            let pos = filled < K ? filled++ : K - 1;
+            while (pos > 0 && nearDist[pos - 1] > d) {
+              nearDist[pos] = nearDist[pos - 1];
+              nearIdx[pos] = nearIdx[pos - 1];
+              pos--;
+            }
+            nearDist[pos] = d;
+            nearIdx[pos] = i;
+          }
+          return filled;
+        };
+
+        const blendErr = (l, m, s) => {
+          lmsToOklabInto(l, m, s, mix);
+          return colorDistOklabSq(mix[0], mix[1], mix[2], target[0], target[1], target[2]);
+        };
+
+        const greedy = (filled, perceptual, t0, t1, t2) => {
+          const out = new Uint16Array(PLAN_SIZE);
+          let r0 = 0, r1 = 0, r2 = 0, l0 = 0, l1 = 0, l2 = 0;
+          for (let n = 1; n <= PLAN_SIZE; n++) {
+            let best = nearIdx[0], bestErr = Infinity;
+            for (let k = 0; k < filled; k++) {
+              const i = nearIdx[k] * 3;
+              const err = perceptual
+                ? blendErr((l0 + lmsPal[i]) / n, (l1 + lmsPal[i + 1]) / n, (l2 + lmsPal[i + 2]) / n)
+                : ((r0 + linPal[i]) / n - t0) ** 2 + ((r1 + linPal[i + 1]) / n - t1) ** 2 + ((r2 + linPal[i + 2]) / n - t2) ** 2;
+              if (err < bestErr) { bestErr = err; best = nearIdx[k]; }
+            }
+            out[n - 1] = best;
+            r0 += linPal[best * 3]; r1 += linPal[best * 3 + 1]; r2 += linPal[best * 3 + 2];
+            l0 += lmsPal[best * 3]; l1 += lmsPal[best * 3 + 1]; l2 += lmsPal[best * 3 + 2];
+          }
+          return { out, err: blendErr(l0 / PLAN_SIZE, l1 / PLAN_SIZE, l2 / PLAN_SIZE) };
+        };
+
+        obj.bayerPlanFor = (r, g, b) => {
+          const cKey = (r << 16) | (g << 8) | b;
+          let plan = plans.get(cKey);
+          if (plan) return plan;
+          if (P === 1) {
+            plan = new Uint16Array(PLAN_SIZE);
+            plans.set(cKey, plan);
+            return plan;
+          }
+          let t0, t1, t2;
+          if (ditherAmount >= 1.0) {
+            t0 = sRGBtoLinear[r]; t1 = sRGBtoLinear[g]; t2 = sRGBtoLinear[b];
+          } else {
+            const a = closestIdx(r, g, b) * 3;
+            t0 = linPal[a] + ditherAmount * (sRGBtoLinear[r] - linPal[a]);
+            t1 = linPal[a + 1] + ditherAmount * (sRGBtoLinear[g] - linPal[a + 1]);
+            t2 = linPal[a + 2] + ditherAmount * (sRGBtoLinear[b] - linPal[a + 2]);
+          }
+          linearToLmsInto(t0, t1, t2, target);
+          lmsToOklabInto(target[0], target[1], target[2], target);
+          const linear = greedy(
+            selectNearest((i) => (linPal[i * 3] - t0) ** 2 + (linPal[i * 3 + 1] - t1) ** 2 + (linPal[i * 3 + 2] - t2) ** 2),
+            false, t0, t1, t2
+          );
+          const perceptual = greedy(
+            selectNearest((i) => colorDistOklabSq(precomputed[i].L, precomputed[i].a, precomputed[i].b, target[0], target[1], target[2])),
+            true, t0, t1, t2
+          );
+          plan = (perceptual.err < linear.err ? perceptual : linear).out;
+          plan.sort((p, q) => luma[p] - luma[q]);
+          plans.set(cKey, plan);
+          return plan;
+        };
+      }
+
+      palObjMap.set(key, obj);
+      return obj;
+    };
+
+    const tileObjs = tilePalettes.map(buildPalObj);
+    const tileObjAt = (x, y) => tileObjs[((y / th) | 0) * tileCols + ((x / tw) | 0)];
+
+    if (bayerMatrix !== null) {
+      const PLAN_SIZE = bayerMatrix.length;
+      for (let y = 0; y < h; y++) {
+        const tRow = ((y / th) | 0) * tileCols;
+        for (let x = 0; x < w; x++) {
+          const byteIdx = (y * w + x) * 4;
+          if (data[byteIdx + 3] === 0) continue;
+          const obj = tileObjs[tRow + ((x / tw) | 0)];
+          if (!obj) continue;
+          const plan = obj.bayerPlanFor(data[byteIdx], data[byteIdx + 1], data[byteIdx + 2]);
+          const threshold = bayerMatrix[((y & bayerMask) << bayerShift) | (x & bayerMask)] + 0.5;
+          const chosen = obj.precomputed[plan[Math.floor(threshold * PLAN_SIZE)]].rgb;
+          data[byteIdx] = chosen[0];
+          data[byteIdx + 1] = chosen[1];
+          data[byteIdx + 2] = chosen[2];
+        }
+      }
+      return buf;
+    }
+
+    if (ditherType === 'atkinson') {
+      const fR = new Float32Array(w * h);
+      const fG = new Float32Array(w * h);
+      const fB = new Float32Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        fR[i] = sRGBtoLinear[data[i * 4]];
+        fG[i] = sRGBtoLinear[data[i * 4 + 1]];
+        fB[i] = sRGBtoLinear[data[i * 4 + 2]];
+      }
+      const diffuseAtkinson = (nx, ny, dR, dG, dB) => {
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const nIdx = ny * w + nx;
+          if (data[nIdx * 4 + 3] > 0) {
+            fR[nIdx] += dR; fG[nIdx] += dG; fB[nIdx] += dB;
+          }
+        }
+      };
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const idx = y * w + x;
+          const byteIdx = idx * 4;
+          if (data[byteIdx + 3] === 0) continue;
+          const obj = tileObjAt(x, y);
+          if (!obj) continue;
+          const curR = fR[idx], curG = fG[idx], curB = fB[idx];
+          const closest = obj.findClosest(linearToSRGB(curR), linearToSRGB(curG), linearToSRGB(curB));
+          data[byteIdx] = closest[0]; data[byteIdx + 1] = closest[1]; data[byteIdx + 2] = closest[2];
+          const dR = (curR - sRGBtoLinear[closest[0]]) * ditherAmount * 0.125;
+          const dG = (curG - sRGBtoLinear[closest[1]]) * ditherAmount * 0.125;
+          const dB = (curB - sRGBtoLinear[closest[2]]) * ditherAmount * 0.125;
+          diffuseAtkinson(x + 1, y, dR, dG, dB);
+          diffuseAtkinson(x + 2, y, dR, dG, dB);
+          diffuseAtkinson(x - 1, y + 1, dR, dG, dB);
+          diffuseAtkinson(x, y + 1, dR, dG, dB);
+          diffuseAtkinson(x + 1, y + 1, dR, dG, dB);
+          diffuseAtkinson(x, y + 2, dR, dG, dB);
+        }
+      }
+      return buf;
+    }
+
+    const diffusionKernel = DIFFUSION_KERNELS[ditherType];
+    if (diffusionKernel) {
+      const fR = new Float32Array(w * h);
+      const fG = new Float32Array(w * h);
+      const fB = new Float32Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        fR[i] = sRGBtoLinear[data[i * 4]];
+        fG[i] = sRGBtoLinear[data[i * 4 + 1]];
+        fB[i] = sRGBtoLinear[data[i * 4 + 2]];
+      }
+      const diffuse = (nx, ny, weight, eR, eG, eB) => {
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+          const nIdx = ny * w + nx;
+          if (data[nIdx * 4 + 3] > 0) {
+            fR[nIdx] += eR * weight; fG[nIdx] += eG * weight; fB[nIdx] += eB * weight;
+          }
+        }
+      };
+      const kLen = diffusionKernel.length;
+      for (let y = 0; y < h; y++) {
+        const isEven = (y & 1) === 0;
+        const dir = isEven ? 1 : -1;
+        const startX = isEven ? 0 : w - 1;
+        const endX = isEven ? w : -1;
+        for (let x = startX; x !== endX; x += dir) {
+          const idx = y * w + x;
+          const byteIdx = idx * 4;
+          if (data[byteIdx + 3] === 0) continue;
+          const obj = tileObjAt(x, y);
+          if (!obj) continue;
+          const curR = fR[idx], curG = fG[idx], curB = fB[idx];
+          const closest = obj.findClosest(linearToSRGB(curR), linearToSRGB(curG), linearToSRGB(curB));
+          data[byteIdx] = closest[0]; data[byteIdx + 1] = closest[1]; data[byteIdx + 2] = closest[2];
+          const errR = (curR - sRGBtoLinear[closest[0]]) * ditherAmount;
+          const errG = (curG - sRGBtoLinear[closest[1]]) * ditherAmount;
+          const errB = (curB - sRGBtoLinear[closest[2]]) * ditherAmount;
+          for (let k = 0; k < kLen; k += 3) {
+            diffuse(x + diffusionKernel[k] * dir, y + diffusionKernel[k + 1], diffusionKernel[k + 2], errR, errG, errB);
+          }
+        }
+      }
+      return buf;
+    }
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const byteIdx = (y * w + x) * 4;
+        if (data[byteIdx + 3] === 0) continue;
+        const obj = tileObjAt(x, y);
+        if (!obj) continue;
+        const closest = obj.findClosest(data[byteIdx], data[byteIdx + 1], data[byteIdx + 2]);
+        data[byteIdx] = closest[0]; data[byteIdx + 1] = closest[1]; data[byteIdx + 2] = closest[2];
+      }
+    }
+    return buf;
+  }
+
   // --- Main Engine Entry Point ---
 
   function process(sourceCanvas, options = {}) {
@@ -3096,7 +3526,7 @@
       activePalette = buildAdaptivePalette(buf, options.paletteColors || 8, quantizerMethod);
     }
 
-    if (options.colorDepth > 0 && activePalette && activePalette.length > 0) {
+    if (options.colorDepth && options.colorDepth !== '0' && activePalette && activePalette.length > 0) {
       activePalette = snapPaletteDepth(activePalette, options.colorDepth);
     }
 
@@ -3109,9 +3539,17 @@
       }
     }
 
+    const hasTileLimit = !!(parseTileSize(options.tileSize, buf.width) && options.tileColors > 0);
+    const effectiveDitherAmt = options.ditherAmount !== undefined ? Number(options.ditherAmount) : (ditherType !== 'none' ? 0.8 : 0);
+    const tileAwareDither = hasTileLimit && ditherType !== 'none' && effectiveDitherAmt > 0;
+    const preQuantizeData = tileAwareDither ? new Uint8ClampedArray(buf.data) : null;
+
     if (activePalette && activePalette.length > 0) {
+      // For Bayer + tile limits, seed tile palette discovery with Floyd-Steinberg so multi-hue Bayer mixes
+      // don't inject chromatic primaries into low-color (e.g. 2-color ZX Spectrum) tiles before Pass 2 Bayer runs
+      const pass1Dither = tileAwareDither && ditherType.startsWith('bayer') ? 'floyd' : ditherType;
       quantize(buf, activePalette, {
-        ditherType,
+        ditherType: pass1Dither,
         ditherAmount: options.ditherAmount,
         colorMetric: options.colorMetric
       });
@@ -3128,9 +3566,62 @@
     }
 
     // 5.5. Hardware Tile Color Limit (after smoothing so the limit holds in the final sprite)
-    if (parseTileSize(options.tileSize, buf.width) && options.tileColors > 0) {
+    if (hasTileLimit) {
       const foreground = options.tileForeground > 0 && activePalette ? activePalette.slice(0, options.tileForeground) : null;
-      limitTileColors(buf, options.tileSize, options.tileColors, options.tilePalettes || 0, !!options.tileSharedColor, foreground);
+      const colorGroups = options.tileColorGroups || (options.tileBrightLock && activePalette ? buildBrightGroups(activePalette) : null);
+      const tileMeta = tileAwareDither ? {} : null;
+      limitTileColors(
+        buf,
+        options.tileSize,
+        options.tileColors,
+        options.tilePalettes || 0,
+        !!options.tileSharedColor,
+        foreground,
+        colorGroups,
+        tileMeta
+      );
+
+      // Re-dither pre-quantized tones directly inside each tile's legal hardware sub-palette
+      if (tileAwareDither && tileMeta && tileMeta.tilePalettes) {
+        buf.data.set(preQuantizeData);
+        quantizeWithTilePalettes(buf, tileMeta, {
+          ditherType,
+          ditherAmount: options.ditherAmount,
+          colorMetric: options.colorMetric
+        });
+        if (options.despeckle) despeckle(buf, options);
+        if (options.smooth !== undefined && options.smooth > 0) smooth(buf, options.smooth, options.smoothIter || 1);
+        if (options.despeckle || (options.smooth !== undefined && options.smooth > 0)) {
+          quantizeWithTilePalettes(buf, tileMeta, { ditherType: 'none', colorMetric: options.colorMetric });
+        }
+      }
+
+      // Report only the colors actually used after hardware tile limiting
+      const usedKeys = new Set();
+      const d = buf.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] > 0) usedKeys.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
+      }
+      if (usedKeys.size > 0) {
+        const filtered = [];
+        const seenKeys = new Set();
+        if (activePalette) {
+          for (const col of activePalette) {
+            const [r, g, b] = typeof col === 'string' ? hexToRgba(col) : col;
+            const k = (r << 16) | (g << 8) | b;
+            if (usedKeys.has(k) && !seenKeys.has(k)) {
+              seenKeys.add(k);
+              filtered.push(col);
+            }
+          }
+        }
+        for (const k of usedKeys) {
+          if (!seenKeys.has(k)) {
+            filtered.push([k >> 16, (k >> 8) & 255, k & 255]);
+          }
+        }
+        activePalette = filtered;
+      }
     }
 
     // 6. Stroke / Outline (Priority 45)
@@ -3167,6 +3658,7 @@
       },
       outputWidth,
       outputHeight,
+      pixelAspect: options.pixelAspect || 1,
       subCanvas: downsampled.canvas,
       subWidth: downsampled.subW,
       subHeight: downsampled.subH,

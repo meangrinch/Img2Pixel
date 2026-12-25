@@ -935,7 +935,7 @@
               </optgroup>
               <optgroup label="Computers">
                 <option value="pico8">PICO-8</option>
-                <option value="apple2">Apple II</option>
+                <option value="apple2">Apple IIe (Double Hi-Res)</option>
                 <option value="cga">IBM CGA</option>
                 <option value="c64">Commodore 64</option>
                 <option value="vic20">Commodore VIC-20</option>
@@ -953,7 +953,7 @@
               <label class="form-label" for="paramPixelate">Pixelate Factor<span class="help-tip" data-tip="Downscale multiplier — higher means chunkier pixels.">?</span></label>
               <input type="number" class="form-val-input" id="valPixelate" aria-label="Pixelate Factor value" value="4.0" min="1" max="50" step="0.1">
             </div>
-            <input type="range" id="paramPixelate" min="1.0" max="50.0" step="0.1" value="4.0">
+            <input type="range" id="paramPixelate" min="1.0" max="50.0" step="any" value="4.0">
           </div>
           <label class="checkbox-label">
             <input type="checkbox" id="paramSnapInteger" checked>
@@ -987,9 +987,9 @@
               <option value="0.9142857142857143">32:35 (Mega Drive / Genesis)</option>
               <option value="1" selected>1:1 (Square)</option>
               <option value="1.1428571428571428">8:7 (NES, SNES, Master System)</option>
-              <option value="1.5">3:2 (VIC-20)</option>
-              <option value="1.7142857142857142">12:7 (Apple II, Atari 2600)</option>
-              <option value="2">2:1 (Commodore 64)</option>
+              <option value="1.5">3:2 (Commodore 64, VIC-20)</option>
+              <option value="1.7142857142857142">12:7 (Apple IIe, Atari 2600)</option>
+              <option value="2">2:1 (Double-wide)</option>
             </select>
           </div>
         </div>
@@ -1028,7 +1028,7 @@
               </optgroup>
               <optgroup label="Computers">
                 <option value="PICO8">PICO-8</option>
-                <option value="APPLE_2">Apple II</option>
+                <option value="APPLE_2">Apple IIe (Double Hi-Res)</option>
                 <option value="CGA_PALETTE_1">CGA (Cyan / Magenta)</option>
                 <option value="CGA_PALETTE_0">CGA (Green / Red)</option>
                 <option value="EGA">EGA</option>
@@ -1145,6 +1145,7 @@
               <option value="0" selected>Off</option>
               <option value="2">2-bit (64 colors)</option>
               <option value="3">3-bit (512 colors)</option>
+              <option value="3-md">3-bit Mega Drive (512 colors)</option>
               <option value="4">4-bit (4,096 colors)</option>
               <option value="5">5-bit (32,768 colors)</option>
             </select>
@@ -1203,6 +1204,11 @@
               <option value="8">First 8</option>
             </select>
           </div>
+          <label class="checkbox-label" id="tileBrightLockGroup" style="display:none">
+            <input type="checkbox" id="paramTileBrightLock">
+            <span>Lock tile brightness</span>
+            <span class="help-tip" data-tip="Each tile uses either normal or bright colors, never both, like the ZX Spectrum BRIGHT attribute.">?</span>
+          </label>
         </div>
 
         <div class="inspector-panel" data-panel="detail">
@@ -1414,7 +1420,7 @@
       <div class="modal-body">
         <div class="form-group">
           <div class="form-label-row">
-            <label class="form-label" for="exportScaleSelect">Size<span class="help-tip" data-tip="Output size: native sprite pixels or 2x–16x upscale.">?</span></label>
+            <label class="form-label" for="exportScaleSelect">Size<span class="help-tip" data-tip="Output size: 1× native sprite pixels, aspect-corrected 2×–16× upscales, or source size.">?</span></label>
             <span class="form-val" id="valExportDim"></span>
           </div>
           <select id="exportScaleSelect">
@@ -1637,6 +1643,7 @@
     const paramTilePalettes = document.getElementById('paramTilePalettes');
     const paramTileSharedColor = document.getElementById('paramTileSharedColor');
     const paramTileForeground = document.getElementById('paramTileForeground');
+    const paramTileBrightLock = document.getElementById('paramTileBrightLock');
     const paramPaletteMode = document.getElementById('paramPaletteMode');
     const paramQuantizerMethod = document.getElementById('paramQuantizerMethod');
     const paramColorMetric = document.getElementById('paramColorMetric');
@@ -1745,7 +1752,7 @@
         retroPalette: retroPaletteSelect.value,
         customPalette: activeCustomPalette,
         paletteColors: parseInt(paramColors.value),
-        colorDepth: parseInt(paramColorDepth.value, 10),
+        colorDepth: /^\d+$/.test(paramColorDepth.value) ? parseInt(paramColorDepth.value, 10) : paramColorDepth.value,
         tileSize: paramTileSize.value === 'row' || paramTileSize.value.includes('x')
           ? paramTileSize.value
           : parseInt(paramTileSize.value, 10),
@@ -1753,6 +1760,7 @@
         tilePalettes: parseInt(paramTilePalettes.value, 10),
         tileSharedColor: paramTileSharedColor.checked,
         tileForeground: parseInt(paramTileForeground.value, 10),
+        tileBrightLock: paramTileBrightLock.checked,
         paletteDither: paramDitherType.value !== 'none',
         ditherType: paramDitherType.value,
         ditherAmount: parseFloat(paramDitherAmount.value) / 100.0,
@@ -1774,7 +1782,12 @@
 
     function applySettings(s) {
       if (s.stylePreset !== undefined) stylePresetSelect.value = s.stylePreset;
-      if (s.pixelate !== undefined) paramPixelate.value = s.pixelate;
+      if (s.pixelate !== undefined) {
+        const pixMax = Math.max(50, Math.ceil(s.pixelate / 10) * 10);
+        paramPixelate.max = pixMax;
+        valPixelate.max = pixMax;
+        paramPixelate.value = s.pixelate;
+      }
       if (s.downsampleMethod !== undefined) paramDownsampleMethod.value = s.downsampleMethod;
       if (s.snapInteger !== undefined) paramSnapInteger.checked = s.snapInteger;
       if (s.resize !== undefined) paramResize.checked = s.resize;
@@ -1785,6 +1798,7 @@
       if (s.tilePalettes !== undefined) paramTilePalettes.value = String(s.tilePalettes);
       if (s.tileSharedColor !== undefined) paramTileSharedColor.checked = s.tileSharedColor;
       if (s.tileForeground !== undefined) paramTileForeground.value = String(s.tileForeground);
+      if (s.tileBrightLock !== undefined) paramTileBrightLock.checked = s.tileBrightLock;
       if (s.paletteMode !== undefined) paramPaletteMode.value = s.paletteMode;
       if (s.quantizerMethod !== undefined) {
         let qm = s.quantizerMethod;
@@ -1863,6 +1877,7 @@
       document.getElementById('tilePalettesGroup').style.display = tileOff ? 'none' : 'flex';
       document.getElementById('tileSharedColorGroup').style.display = tileOff ? 'none' : '';
       document.getElementById('tileForegroundGroup').style.display = tileOff ? 'none' : 'flex';
+      document.getElementById('tileBrightLockGroup').style.display = tileOff ? 'none' : '';
 
       // Clamp slider max according to palette mode
       if (pMode === 'custom' && state.customPalette && state.customPalette.length > 0) {
@@ -1986,6 +2001,9 @@
         const newPixelate = preset
           ? presetPixelate(preset, img.width, img.height)
           : PixelatorEngine.calculatePixelateFactor(img.width, img.height, 256);
+        const pixMax = Math.max(50, Math.ceil(newPixelate / 10) * 10);
+        paramPixelate.max = pixMax;
+        valPixelate.max = pixMax;
         paramPixelate.value = newPixelate;
         valPixelate.value = newPixelate.toFixed(1);
 
@@ -2536,7 +2554,7 @@
         paletteMode: 'adaptive',
         quantizerMethod: 'wu',
         paletteColors: 256,
-        colorDepth: 3,
+        colorDepth: '3-md',
         colorMetric: 'oklab',
         ditherType: 'bayer4',
         ditherAmount: 0.5,
@@ -2550,11 +2568,11 @@
         resize: false
       },
       atari2600: {
-        targetWidth: 48,
+        targetWidth: 160,
         targetHeight: 192,
         pixelAspect: 12 / 7,
         tileSize: 'row',
-        tileColors: 2,
+        tileColors: 4,
         downsampleMethod: 'box',
         paletteMode: 'preset',
         retroPalette: 'ATARI_2600_NTSC',
@@ -2573,7 +2591,7 @@
       c64: {
         targetWidth: 160,
         targetHeight: 200,
-        pixelAspect: 2,
+        pixelAspect: 1.5,
         tileSize: '4x8',
         tileColors: 4,
         tileSharedColor: true,
@@ -2597,6 +2615,7 @@
         targetHeight: 192,
         tileSize: 8,
         tileColors: 2,
+        tileBrightLock: true,
         downsampleMethod: 'box',
         paletteMode: 'preset',
         retroPalette: 'ZX_SPECTRUM',
@@ -2645,7 +2664,7 @@
         colorMetric: 'oklab',
         ditherType: 'atkinson',
         ditherAmount: 0.9,
-        enhance: 1.2,
+        enhance: 1.0,
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
@@ -2738,6 +2757,7 @@
         tilePalettes: 0,
         tileSharedColor: false,
         tileForeground: 0,
+        tileBrightLock: false,
         paletteDither: false,
         ditherType: 'none',
         ditherAmount: 0.8,
@@ -2757,10 +2777,10 @@
       };
     }
 
-    // Fit inside the hardware screen, rounding the factor up (to the slider's 0.1 step) so neither side exceeds it
+    // Fit inside the hardware screen without exceeding either side (high precision so tile edges align)
     function presetPixelate(cfg, srcW, srcH) {
       const fit = Math.max(srcH / cfg.targetHeight, srcW / (cfg.targetWidth * (cfg.pixelAspect || 1))) - 1e-9;
-      return Math.min(50, Math.max(1, Math.ceil(fit * 10) / 10));
+      return Math.max(1, Math.ceil(fit * 10000) / 10000);
     }
 
     stylePresetSelect.addEventListener('change', (e) => {
@@ -2780,6 +2800,7 @@
           tilePalettes: 0,
           tileSharedColor: false,
           tileForeground: 0,
+          tileBrightLock: false,
           strokeColor: '#000000',
           strokeFromPalette: false,
           strokeDiagonal: false,
@@ -3026,7 +3047,7 @@
     // Listeners for all inputs
     const inputs = [
       paramPixelate, paramDownsampleMethod, paramSnapInteger, paramResize, paramPixelAspect,
-      paramColorDepth, paramTileSize, paramTileColors, paramTilePalettes, paramTileSharedColor, paramTileForeground,
+      paramColorDepth, paramTileSize, paramTileColors, paramTilePalettes, paramTileSharedColor, paramTileForeground, paramTileBrightLock,
       paramPaletteMode, paramQuantizerMethod, paramColorMetric, retroPaletteSelect,
       paramColors, paramDitherType, paramDitherAmount,
       paramEnhance, paramRefineEdges, paramDespeckle, paramSmooth,
@@ -3272,7 +3293,11 @@
         return { w: state.lastResult.origWidth, h: state.lastResult.origHeight };
       }
       const mult = parseInt(scaleMode, 10);
-      return { w: state.lastResult.subWidth * mult, h: state.lastResult.subHeight * mult };
+      const par = state.lastResult.pixelAspect || 1;
+      return {
+        w: Math.max(1, Math.round(state.lastResult.subWidth * mult * par)),
+        h: state.lastResult.subHeight * mult
+      };
     }
 
     function updateExportDimensions() {
@@ -3332,8 +3357,8 @@
       } else if (scaleMode === 'original') {
         expCanvas = PixelatorEngine.upscaleNearest(sub.getContext('2d').getImageData(0, 0, sub.width, sub.height), origW, origH);
       } else {
-        const mult = parseInt(scaleMode, 10);
-        expCanvas = PixelatorEngine.upscaleNearest(sub.getContext('2d').getImageData(0, 0, sub.width, sub.height), sub.width * mult, sub.height * mult);
+        const { w, h } = getExportDimensions();
+        expCanvas = PixelatorEngine.upscaleNearest(sub.getContext('2d').getImageData(0, 0, sub.width, sub.height), w, h);
       }
 
       if (typeof HTMLCanvasElement !== 'undefined' && expCanvas instanceof HTMLCanvasElement) {
