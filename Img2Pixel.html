@@ -930,12 +930,16 @@
                 <option value="nes">NES</option>
                 <option value="snes">SNES</option>
                 <option value="mastersystem">Master System</option>
+                <option value="megadrive">Mega Drive / Genesis</option>
                 <option value="atari2600">Atari 2600</option>
               </optgroup>
               <optgroup label="Computers">
                 <option value="pico8">PICO-8</option>
                 <option value="apple2">Apple II</option>
+                <option value="cga">IBM CGA</option>
+                <option value="c64">Commodore 64</option>
                 <option value="vic20">Commodore VIC-20</option>
+                <option value="zxspectrum">ZX Spectrum</option>
               </optgroup>
               <optgroup label="Styles">
                 <option value="greyscale">Greyscale</option>
@@ -979,10 +983,13 @@
               <span class="form-label">Pixel Aspect<span class="help-tip" data-tip="Width of each pixel relative to its height, matching hardware with non-square pixels.">?</span></span>
             </label>
             <select id="paramPixelAspect">
+              <option value="0.8333333333333334">5:6 (IBM CGA)</option>
+              <option value="0.9142857142857143">32:35 (Mega Drive / Genesis)</option>
               <option value="1" selected>1:1 (Square)</option>
               <option value="1.1428571428571428">8:7 (NES, SNES, Master System)</option>
               <option value="1.5">3:2 (VIC-20)</option>
               <option value="1.7142857142857142">12:7 (Apple II, Atari 2600)</option>
+              <option value="2">2:1 (Commodore 64)</option>
             </select>
           </div>
         </div>
@@ -1022,7 +1029,12 @@
               <optgroup label="Computers">
                 <option value="PICO8">PICO-8</option>
                 <option value="APPLE_2">Apple II</option>
+                <option value="CGA_PALETTE_1">CGA (Cyan / Magenta)</option>
+                <option value="CGA_PALETTE_0">CGA (Green / Red)</option>
+                <option value="EGA">EGA</option>
+                <option value="COMMODORE_64">Commodore 64</option>
                 <option value="COMMODORE_VIC20">Commodore VIC-20</option>
+                <option value="ZX_SPECTRUM">ZX Spectrum</option>
               </optgroup>
               <optgroup label="Community">
                 <option value="1bit-monitor-glow">1bit Monitor Glow</option>
@@ -1144,6 +1156,7 @@
             </label>
             <select id="paramTileSize">
               <option value="0" selected>Off</option>
+              <option value="4x8">4×8 tiles</option>
               <option value="8">8×8 tiles</option>
               <option value="16">16×16 tiles</option>
               <option value="row">Scanline</option>
@@ -1642,6 +1655,54 @@
     "#93d6bf",
     "#ffffff"
   ],
+  "CGA_PALETTE_1": [
+    "#000000",
+    "#55ffff",
+    "#ff55ff",
+    "#ffffff"
+  ],
+  "CGA_PALETTE_0": [
+    "#000000",
+    "#55ff55",
+    "#ff5555",
+    "#ffff55"
+  ],
+  "EGA": [
+    "#000000",
+    "#0000aa",
+    "#00aa00",
+    "#00aaaa",
+    "#aa0000",
+    "#aa00aa",
+    "#aa5500",
+    "#aaaaaa",
+    "#555555",
+    "#5555ff",
+    "#55ff55",
+    "#55ffff",
+    "#ff5555",
+    "#ff55ff",
+    "#ffff55",
+    "#ffffff"
+  ],
+  "COMMODORE_64": [
+    "#000000",
+    "#ffffff",
+    "#813338",
+    "#75cec8",
+    "#8e3c97",
+    "#56ac4d",
+    "#2e2c9b",
+    "#edf171",
+    "#8e5029",
+    "#553800",
+    "#c46c71",
+    "#4a4a4a",
+    "#7b7b7b",
+    "#a9ff9f",
+    "#706deb",
+    "#b2b2b2"
+  ],
   "COMMODORE_VIC20": [
     "#000000",
     "#ffffff",
@@ -1659,6 +1720,23 @@
     "#94e089",
     "#8071cc",
     "#ffffb2"
+  ],
+  "ZX_SPECTRUM": [
+    "#000000",
+    "#0000d8",
+    "#d80000",
+    "#d800d8",
+    "#00d800",
+    "#00d8d8",
+    "#d8d800",
+    "#d8d8d8",
+    "#0000ff",
+    "#ff0000",
+    "#ff00ff",
+    "#00ff00",
+    "#00ffff",
+    "#ffff00",
+    "#ffffff"
   ],
   "ENDESGA-32": [
     "#be4a2f",
@@ -4497,16 +4575,39 @@
     return out;
   }
 
-  // Hardware attribute limits: every tileSize x tileSize tile is redrawn with at most tileColors colors.
-  // tileSize 'row' makes each scanline one tile (Atari 2600 background + playfield color per line).
+  function parseTileSize(tileSize, w) {
+    if (tileSize === 'row') return [w, 1];
+    if (Array.isArray(tileSize)) {
+      const tw = Number(tileSize[0]) | 0;
+      const th = Number(tileSize[1]) | 0;
+      return tw > 0 && th > 0 ? [tw, th] : null;
+    }
+    if (typeof tileSize === 'string') {
+      const m = /^(\d+)x(\d+)$/i.exec(tileSize.trim());
+      if (m) {
+        const tw = parseInt(m[1], 10);
+        const th = parseInt(m[2], 10);
+        return tw > 0 && th > 0 ? [tw, th] : null;
+      }
+      const n = parseInt(tileSize, 10);
+      return n > 0 ? [n, n] : null;
+    }
+    const n = Number(tileSize) | 0;
+    return n > 0 ? [n, n] : null;
+  }
+
+  // Hardware attribute limits: every tile is redrawn with at most tileColors colors.
+  // tileSize may be a square number, a 'WxH' string / [w, h] pair (e.g. '4x8' for C64 multicolor),
+  // or 'row' for scanlines (Atari 2600 background + playfield color per line).
   // tilePalettes > 0 makes all tiles share that many palettes (GBC 8, NES 4), clustered k-means style;
   // sharedColor puts the image's most-used color in every palette (NES universal backdrop).
   // foreground (palette entries) limits every other tile color to that set (VIC-20 hi-res character colors 0-7).
   // Colors are picked greedily to minimize Oklab error; transparent pixels are ignored.
   function limitTileColors(buf, tileSize, tileColors, tilePalettes = 0, sharedColor = false, foreground = null) {
     const { width: w, height: h, data } = buf;
-    const tw = tileSize === 'row' ? w : tileSize;
-    const th = tileSize === 'row' ? 1 : tileSize;
+    const dims = parseTileSize(tileSize, w);
+    if (!dims) return buf;
+    const [tw, th] = dims;
 
     // Map distinct RGB colors to dense integer IDs so Oklab distances stay in flat typed arrays
     const keyToId = new Map();
@@ -6233,7 +6334,7 @@
     }
 
     // 5.5. Hardware Tile Color Limit (after smoothing so the limit holds in the final sprite)
-    if ((options.tileSize === 'row' || options.tileSize > 0) && options.tileColors > 0) {
+    if (parseTileSize(options.tileSize, buf.width) && options.tileColors > 0) {
       const foreground = options.tileForeground > 0 && activePalette ? activePalette.slice(0, options.tileForeground) : null;
       limitTileColors(buf, options.tileSize, options.tileColors, options.tilePalettes || 0, !!options.tileSharedColor, foreground);
     }
@@ -6490,7 +6591,9 @@
         customPalette: activeCustomPalette,
         paletteColors: parseInt(paramColors.value),
         colorDepth: parseInt(paramColorDepth.value, 10),
-        tileSize: paramTileSize.value === 'row' ? 'row' : parseInt(paramTileSize.value, 10),
+        tileSize: paramTileSize.value === 'row' || paramTileSize.value.includes('x')
+          ? paramTileSize.value
+          : parseInt(paramTileSize.value, 10),
         tileColors: parseInt(paramTileColors.value, 10),
         tilePalettes: parseInt(paramTilePalettes.value, 10),
         tileSharedColor: paramTileSharedColor.checked,
@@ -7266,6 +7369,31 @@
         strokeOpacity: 1.0,
         resize: false
       },
+      megadrive: {
+        targetWidth: 320,
+        targetHeight: 224,
+        pixelAspect: 32 / 35,
+        tileSize: 8,
+        tileColors: 16,
+        tilePalettes: 4,
+        tileSharedColor: true,
+        downsampleMethod: 'box',
+        paletteMode: 'adaptive',
+        quantizerMethod: 'wu',
+        paletteColors: 256,
+        colorDepth: 3,
+        colorMetric: 'oklab',
+        ditherType: 'bayer4',
+        ditherAmount: 0.5,
+        enhance: 1.0,
+        refineEdges: 160,
+        despeckle: false,
+        smooth: 0,
+        smoothIter: 1,
+        stroke: 'none',
+        strokeOpacity: 1.0,
+        resize: false
+      },
       atari2600: {
         targetWidth: 48,
         targetHeight: 192,
@@ -7277,6 +7405,67 @@
         retroPalette: 'ATARI_2600_NTSC',
         colorMetric: 'oklab',
         ditherType: 'none',
+        ditherAmount: 0.8,
+        enhance: 1.0,
+        refineEdges: 160,
+        despeckle: false,
+        smooth: 0,
+        smoothIter: 1,
+        stroke: 'none',
+        strokeOpacity: 1.0,
+        resize: false
+      },
+      c64: {
+        targetWidth: 160,
+        targetHeight: 200,
+        pixelAspect: 2,
+        tileSize: '4x8',
+        tileColors: 4,
+        tileSharedColor: true,
+        downsampleMethod: 'box',
+        paletteMode: 'preset',
+        retroPalette: 'COMMODORE_64',
+        colorMetric: 'oklab',
+        ditherType: 'atkinson',
+        ditherAmount: 0.8,
+        enhance: 1.0,
+        refineEdges: 160,
+        despeckle: false,
+        smooth: 0,
+        smoothIter: 1,
+        stroke: 'none',
+        strokeOpacity: 1.0,
+        resize: false
+      },
+      zxspectrum: {
+        targetWidth: 256,
+        targetHeight: 192,
+        tileSize: 8,
+        tileColors: 2,
+        downsampleMethod: 'box',
+        paletteMode: 'preset',
+        retroPalette: 'ZX_SPECTRUM',
+        colorMetric: 'oklab',
+        ditherType: 'bayer4',
+        ditherAmount: 0.8,
+        enhance: 1.0,
+        refineEdges: 160,
+        despeckle: false,
+        smooth: 0,
+        smoothIter: 1,
+        stroke: 'none',
+        strokeOpacity: 1.0,
+        resize: false
+      },
+      cga: {
+        targetWidth: 320,
+        targetHeight: 200,
+        pixelAspect: 5 / 6,
+        downsampleMethod: 'box',
+        paletteMode: 'preset',
+        retroPalette: 'CGA_PALETTE_1',
+        colorMetric: 'oklab',
+        ditherType: 'atkinson',
         ditherAmount: 0.8,
         enhance: 1.0,
         refineEdges: 160,

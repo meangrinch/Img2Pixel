@@ -1717,6 +1717,62 @@ console.log('\n[Test] Hardware limits');
   console.log('  Passed!');
 }
 
+{
+  console.log('Test: Rectangular tiles limit colors per WxH cell');
+  // C64 multicolor 4x8 cells: each 4-wide by 8-tall block gets its own color budget
+  const R = [255, 0, 0, 255], G = [0, 255, 0, 255], B = [0, 0, 255, 255], Y = [255, 255, 0, 255], W = [255, 255, 255, 255];
+  const rect = createBuffer(8, 8, R);
+  // Left 4x8 tile (x 0..3): mostly R + G + B, plus 1px Y (4th color) and 1px W (5th color)
+  for (let y = 0; y < 8; y++) {
+    setPixel(rect, 1, y, G);
+    setPixel(rect, 2, y, B);
+  }
+  setPixel(rect, 3, 0, Y);
+  setPixel(rect, 3, 1, W);
+  // Right 4x8 tile (x 4..7): Y and W only (2 colors, must stay intact independently of left tile)
+  for (let y = 0; y < 8; y++) {
+    setPixel(rect, 4, y, Y);
+    setPixel(rect, 5, y, Y);
+    setPixel(rect, 6, y, W);
+    setPixel(rect, 7, y, W);
+  }
+  PixelatorEngine.limitTileColors(rect, '4x8', 3);
+  const leftColors = new Set();
+  const rightColors = new Set();
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 4; x++) leftColors.add(getPixel(rect, x, y).join());
+    for (let x = 4; x < 8; x++) rightColors.add(getPixel(rect, x, y).join());
+  }
+  assert.ok(leftColors.size <= 3, `left 4x8 tile should have <= 3 colors, got ${leftColors.size}`);
+  assert.ok(rightColors.has(Y.join()) && rightColors.has(W.join()) && rightColors.size === 2, 'right 4x8 tile stays independent with Y and W');
+
+  // process() passes rectangular tileSize strings through
+  const src = new MockCanvas(8, 8);
+  const img = createBuffer(8, 8, R);
+  for (let y = 0; y < 8; y++) {
+    setPixel(img, 1, y, G);
+    setPixel(img, 2, y, B);
+    setPixel(img, 4, y, Y);
+    setPixel(img, 5, y, Y);
+    setPixel(img, 6, y, W);
+    setPixel(img, 7, y, W);
+  }
+  setPixel(img, 3, 0, Y);
+  src._data.set(img.data);
+  const res = PixelatorEngine.process(src, {
+    pixelate: 1,
+    paletteMode: 'preset',
+    customPalette: ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ffffff'],
+    tileSize: '4x8',
+    tileColors: 3
+  });
+  const out = { width: 8, height: 8, data: res.subCanvas._data };
+  const outLeft = new Set();
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 4; x++) outLeft.add(getPixel(out, x, y).join());
+  assert.ok(outLeft.size <= 3, `process() with tileSize "4x8" caps left tile at 3 colors, got ${outLeft.size}`);
+  console.log('  Passed!');
+}
+
 console.log('All unit tests passed successfully!');
 
 

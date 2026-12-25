@@ -1369,16 +1369,39 @@
     return out;
   }
 
-  // Hardware attribute limits: every tileSize x tileSize tile is redrawn with at most tileColors colors.
-  // tileSize 'row' makes each scanline one tile (Atari 2600 background + playfield color per line).
+  function parseTileSize(tileSize, w) {
+    if (tileSize === 'row') return [w, 1];
+    if (Array.isArray(tileSize)) {
+      const tw = Number(tileSize[0]) | 0;
+      const th = Number(tileSize[1]) | 0;
+      return tw > 0 && th > 0 ? [tw, th] : null;
+    }
+    if (typeof tileSize === 'string') {
+      const m = /^(\d+)x(\d+)$/i.exec(tileSize.trim());
+      if (m) {
+        const tw = parseInt(m[1], 10);
+        const th = parseInt(m[2], 10);
+        return tw > 0 && th > 0 ? [tw, th] : null;
+      }
+      const n = parseInt(tileSize, 10);
+      return n > 0 ? [n, n] : null;
+    }
+    const n = Number(tileSize) | 0;
+    return n > 0 ? [n, n] : null;
+  }
+
+  // Hardware attribute limits: every tile is redrawn with at most tileColors colors.
+  // tileSize may be a square number, a 'WxH' string / [w, h] pair (e.g. '4x8' for C64 multicolor),
+  // or 'row' for scanlines (Atari 2600 background + playfield color per line).
   // tilePalettes > 0 makes all tiles share that many palettes (GBC 8, NES 4), clustered k-means style;
   // sharedColor puts the image's most-used color in every palette (NES universal backdrop).
   // foreground (palette entries) limits every other tile color to that set (VIC-20 hi-res character colors 0-7).
   // Colors are picked greedily to minimize Oklab error; transparent pixels are ignored.
   function limitTileColors(buf, tileSize, tileColors, tilePalettes = 0, sharedColor = false, foreground = null) {
     const { width: w, height: h, data } = buf;
-    const tw = tileSize === 'row' ? w : tileSize;
-    const th = tileSize === 'row' ? 1 : tileSize;
+    const dims = parseTileSize(tileSize, w);
+    if (!dims) return buf;
+    const [tw, th] = dims;
 
     // Map distinct RGB colors to dense integer IDs so Oklab distances stay in flat typed arrays
     const keyToId = new Map();
@@ -3105,7 +3128,7 @@
     }
 
     // 5.5. Hardware Tile Color Limit (after smoothing so the limit holds in the final sprite)
-    if ((options.tileSize === 'row' || options.tileSize > 0) && options.tileColors > 0) {
+    if (parseTileSize(options.tileSize, buf.width) && options.tileColors > 0) {
       const foreground = options.tileForeground > 0 && activePalette ? activePalette.slice(0, options.tileForeground) : null;
       limitTileColors(buf, options.tileSize, options.tileColors, options.tilePalettes || 0, !!options.tileSharedColor, foreground);
     }

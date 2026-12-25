@@ -47,8 +47,8 @@ python scripts/build.py
 ## Features
 
 - **Pixelation**: Downsample images to custom pixel-grid sizes
-- **Palettes**: Generate adaptive palettes, pick from 61 built-in palettes (Game Boy, NES, PICO-8...), or sample one from an image
-- **Presets**: Emulate classic consoles and computers (Game Boy, SNES, Master System, Apple II...) down to screen size, pixel shape, palette, and per-tile color limits, or apply a Greyscale or Sticker look
+- **Palettes**: Generate adaptive palettes, pick from 66 built-in palettes (Game Boy, NES, PICO-8...), or sample one from an image
+- **Presets**: Emulate classic consoles and computers (Game Boy, SNES, Mega Drive, Commodore 64...) down to screen size, pixel shape, palette, and per-tile color limits, or apply a Greyscale or Sticker look
 - **Hardware Limits**: Cap color depth and colors per tile or scanline, with shared palettes like real consoles
 - **Dithering**: Apply error diffusion (Floyd-Steinberg, Atkinson, Burkes, Sierra) or Bayer ordered dithering (2x2, 4x4, 8x8)
 - **Smoothing**: Remove isolated stray pixels and clean up cluster edges
