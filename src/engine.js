@@ -132,7 +132,7 @@
         r = 0; g = 0; b = 0;
       }
       const [L, a, b_] = rgbToOklab(r, g, b);
-      return { r, g, b, L, a, b: b_, rgb: [r, g, b] };
+      return { r, g, L, a, b: b_, rgb: [r, g, b] };
     });
   }
 
@@ -266,7 +266,7 @@
         r = 0; g = 0; b = 0;
       }
       const [L, a, b_] = rgbToLab(r, g, b);
-      return { r, g, b, L, a, b: b_, rgb: [r, g, b] };
+      return { r, g, L, a, b: b_, rgb: [r, g, b] };
     });
   }
 
@@ -334,17 +334,24 @@
   function buildMedianCutPalette(buf, maxColors) {
     maxColors = Math.max(2, Math.min(256, Math.round(maxColors) || 8));
     const pixels = [];
+    const uniqueKeys = new Set();
     const data = buf.data;
     const step = Math.max(1, Math.floor(data.length / (4 * 5000))); // sample up to 5000 pixels
 
     for (let i = 0; i < data.length; i += 4 * step) {
       if (data[i + 3] > 64) {
-        pixels.push([data[i], data[i + 1], data[i + 2]]);
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        pixels.push([r, g, b]);
+        if (uniqueKeys.size <= maxColors) {
+          uniqueKeys.add((r << 16) | (g << 8) | b);
+        }
       }
     }
 
     if (pixels.length === 0) return [[0, 0, 0]];
-    if (pixels.length <= maxColors) return pixels;
+    if (uniqueKeys.size <= maxColors) {
+      return [...uniqueKeys].map((key) => [(key >> 16) & 255, (key >> 8) & 255, key & 255]);
+    }
 
     let boxes = [pixels];
     while (boxes.length < maxColors) {
@@ -381,24 +388,45 @@
 
       const targetBox = boxes.splice(splitIdx, 1)[0];
       targetBox.sort((a, b) => a[splitChannel] - b[splitChannel]);
-      const median = Math.floor(targetBox.length / 2);
+      let median = Math.floor(targetBox.length / 2);
+      // Avoid splitting through a run of identical values when a distinct boundary exists nearby
+      const pivot = targetBox[median][splitChannel];
+      if (targetBox[median - 1][splitChannel] === pivot) {
+        let left = median - 1;
+        while (left > 0 && targetBox[left - 1][splitChannel] === pivot) left--;
+        let right = median + 1;
+        while (right < targetBox.length && targetBox[right][splitChannel] === pivot) right++;
+        if (left > 0 && right < targetBox.length) {
+          median = (median - left) <= (right - median) ? left : right;
+        } else if (left > 0) {
+          median = left;
+        } else if (right < targetBox.length) {
+          median = right;
+        }
+      }
       boxes.push(targetBox.slice(0, median));
       boxes.push(targetBox.slice(median));
     }
 
-    return boxes.map((box) => {
+    const seen = new Set();
+    const out = [];
+    for (const box of boxes) {
       let sumR = 0, sumG = 0, sumB = 0;
       for (let i = 0; i < box.length; i++) {
         sumR += box[i][0];
         sumG += box[i][1];
         sumB += box[i][2];
       }
-      return [
-        Math.round(sumR / box.length),
-        Math.round(sumG / box.length),
-        Math.round(sumB / box.length)
-      ];
-    });
+      const r = Math.round(sumR / box.length);
+      const g = Math.round(sumG / box.length);
+      const b = Math.round(sumB / box.length);
+      const key = (r << 16) | (g << 8) | b;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push([r, g, b]);
+      }
+    }
+    return out;
   }
 
   // Wu's Fast Optimal 3D Variance Quantizer (Xiaolin Wu, Graphics Gems II)
@@ -721,7 +749,11 @@
     const validLocked = Array.isArray(lockedColors) ? lockedColors : [];
     if (samples.length === 0) {
       if (validLocked.length > 0) {
-        return validLocked.slice(0, targetK).map((c) => [c.r, c.g, c.b]);
+        return validLocked.slice(0, targetK).map((lc) => [
+          Math.max(0, Math.min(255, Math.round(Array.isArray(lc) ? lc[0] : lc.r))),
+          Math.max(0, Math.min(255, Math.round(Array.isArray(lc) ? lc[1] : lc.g))),
+          Math.max(0, Math.min(255, Math.round(Array.isArray(lc) ? lc[2] : lc.b)))
+        ]);
       }
       return [[0, 0, 0]];
     }
@@ -1347,26 +1379,34 @@
     const { width: w, height: h, data } = buf;
     const tw = tileSize === 'row' ? w : tileSize;
     const th = tileSize === 'row' ? 1 : tileSize;
-    const fg = foreground && foreground.length
-      ? foreground.map((c) => { const [r, g, b] = typeof c === 'string' ? hexToRgba(c) : c; return (r << 16) | (g << 8) | b; })
-      : null;
-    const labCache = new Map();
-    const lab = (key) => {
-      let v = labCache.get(key);
-      if (!v) {
-        v = rgbToOklab(key >> 16, (key >> 8) & 255, key & 255).slice();
-        labCache.set(key, v);
+
+    // Map distinct RGB colors to dense integer IDs so Oklab distances stay in flat typed arrays
+    const keyToId = new Map();
+    const idToKey = [];
+    const labCoords = [];
+    const intern = (key) => {
+      let id = keyToId.get(key);
+      if (id === undefined) {
+        id = idToKey.length;
+        keyToId.set(key, id);
+        idToKey.push(key);
+        const lab = rgbToOklab(key >> 16, (key >> 8) & 255, key & 255);
+        labCoords.push(lab[0], lab[1], lab[2]);
       }
-      return v;
-    };
-    const dist = (k1, k2) => {
-      const p = lab(k1), q = lab(k2);
-      return colorDistOklabSq(p[0], p[1], p[2], q[0], q[1], q[2]);
+      return id;
     };
 
-    // Per-tile histograms of opaque colors
+    const fgIds = foreground && foreground.length
+      ? [...new Set(foreground.map((c) => {
+          const [r, g, b] = typeof c === 'string' ? hexToRgba(c) : c;
+          return intern((r << 16) | (g << 8) | b);
+        }))]
+      : null;
+    const fgSet = fgIds ? new Set(fgIds) : null;
+
+    // Per-tile histograms of opaque colors stored as compact typed arrays
     const tiles = [];
-    const global = new Map();
+    const globalCounts = new Map();
     for (let ty = 0; ty < h; ty += th) {
       for (let tx = 0; tx < w; tx += tw) {
         const hist = new Map();
@@ -1374,28 +1414,98 @@
           for (let x = tx; x < Math.min(w, tx + tw); x++) {
             const i = (y * w + x) * 4;
             if (data[i + 3] === 0) continue;
-            const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
-            hist.set(key, (hist.get(key) || 0) + 1);
-            global.set(key, (global.get(key) || 0) + 1);
+            const id = intern((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+            hist.set(id, (hist.get(id) || 0) + 1);
+            globalCounts.set(id, (globalCounts.get(id) || 0) + 1);
           }
         }
-        tiles.push({ tx, ty, hist, pal: null });
+        const n = hist.size;
+        const ids = new Int32Array(n);
+        const wts = new Int32Array(n);
+        let k = 0;
+        for (const [id, count] of hist) {
+          ids[k] = id;
+          wts[k] = count;
+          k++;
+        }
+        tiles.push({ tx, ty, ids, wts, pal: null });
       }
     }
-    if (global.size === 0) return buf;
+    if (globalCounts.size === 0) return buf;
 
-    let universal = null;
-    if (sharedColor) {
-      let best = -1;
-      for (const [key, n] of global) if (n > best) { best = n; universal = key; }
+    const U = idToKey.length;
+    const colL = new Float32Array(U);
+    const colA = new Float32Array(U);
+    const colB = new Float32Array(U);
+    for (let i = 0; i < U; i++) {
+      colL[i] = labCoords[i * 3];
+      colA[i] = labCoords[i * 3 + 1];
+      colB[i] = labCoords[i * 3 + 2];
     }
 
-    const cost = (hist, pal) => {
+    let distMat = null;
+    if (U <= 512) {
+      distMat = new Float32Array(U * U);
+      for (let i = 0; i < U; i++) {
+        const li = colL[i], ai = colA[i], bi = colB[i];
+        const rowI = i * U;
+        for (let j = i + 1; j < U; j++) {
+          const dL = li - colL[j], da = ai - colA[j], db = bi - colB[j];
+          const d = dL * dL + da * da + db * db;
+          distMat[rowI + j] = d;
+          distMat[j * U + i] = d;
+        }
+      }
+    }
+    const dist = distMat
+      ? (u, v) => distMat[u * U + v]
+      : (u, v) => {
+          const dL = colL[u] - colL[v], da = colA[u] - colA[v], db = colB[u] - colB[v];
+          return dL * dL + da * da + db * db;
+        };
+
+    const gLen = globalCounts.size;
+    const globalIds = new Int32Array(gLen);
+    const globalWts = new Int32Array(gLen);
+    let universal = -1;
+    let bestGlobal = -1;
+    {
+      let k = 0;
+      for (const [id, count] of globalCounts) {
+        globalIds[k] = id;
+        globalWts[k] = count;
+        if (sharedColor && count > bestGlobal) {
+          bestGlobal = count;
+          universal = id;
+        }
+        k++;
+      }
+    }
+
+    const cost = (ids, wts, pal) => {
+      const n = ids.length, pLen = pal.length;
+      if (n === 0 || pLen === 0) return 0;
       let total = 0;
-      for (const [key, n] of hist) {
-        let m = Infinity;
-        for (const p of pal) m = Math.min(m, dist(key, p));
-        total += n * m;
+      if (distMat) {
+        for (let i = 0; i < n; i++) {
+          const row = ids[i] * U;
+          let m = distMat[row + pal[0]];
+          for (let p = 1; p < pLen; p++) {
+            const d = distMat[row + pal[p]];
+            if (d < m) m = d;
+          }
+          total += wts[i] * m;
+        }
+      } else {
+        for (let i = 0; i < n; i++) {
+          const u = ids[i];
+          let m = dist(u, pal[0]);
+          for (let p = 1; p < pLen; p++) {
+            const d = dist(u, pal[p]);
+            if (d < m) m = d;
+          }
+          total += wts[i] * m;
+        }
       }
       return total;
     };
@@ -1403,117 +1513,214 @@
     // Greedy palette (add the color that most lowers weighted error), then a k-medoids swap pass,
     // since greedy can lock in an in-between color. Candidates are the 64 most-used colors, or every
     // allowed foreground color.
-    const buildPalette = (hist) => {
-      const keys = [...hist.keys()].filter((k) => k !== universal);
-      const head = universal !== null ? [universal] : [];
+    const buildPalette = (ids, wts) => {
+      const head = universal !== -1 ? [universal] : [];
       const slots = tileColors - head.length;
-      if (keys.length <= slots && (!fg || keys.every((k) => fg.includes(k)))) return head.concat(keys);
+      if (slots <= 0) return head;
 
-      // D[j * C + c]: distance from tile color j to candidate pool color c
-      const pool = fg ? fg.filter((k) => k !== universal) : keys;
-      const H = keys.length, C = pool.length;
-      const wts = keys.map((k) => hist.get(k));
-      const D = new Float64Array(H * C);
-      for (let j = 0; j < H; j++) for (let c = 0; c < C; c++) D[j * C + c] = dist(keys[j], pool[c]);
-      const base = keys.map((k) => (universal !== null ? dist(k, universal) : Infinity));
-      const cand = fg ? [...pool.keys()] : [...keys.keys()].sort((a, b) => wts[b] - wts[a]).slice(0, 64);
-
-      // Error of the palette whose per-color nearest distance (excluding c) is `rest`, plus candidate c
-      const errorWith = (rest, c) => {
-        let total = 0;
-        for (let j = 0; j < H; j++) total += wts[j] * Math.min(rest[j], D[j * C + c]);
-        return total;
-      };
-      const restWithout = (chosen, skip) => base.map((b, j) => {
-        let m = b;
-        for (let s = 0; s < chosen.length; s++) if (s !== skip) m = Math.min(m, D[j * C + chosen[s]]);
-        return m;
-      });
-
-      const chosen = [];
-      while (chosen.length < Math.min(slots, cand.length)) {
-        const rest = restWithout(chosen, -1);
-        let best = -1, bestErr = Infinity;
-        for (const c of cand) {
-          if (chosen.includes(c)) continue;
-          const e = errorWith(rest, c);
-          if (e < bestErr) { bestErr = e; best = c; }
+      const keys = [];
+      const fWtsList = [];
+      for (let i = 0; i < ids.length; i++) {
+        if (ids[i] !== universal) {
+          keys.push(ids[i]);
+          fWtsList.push(wts[i]);
         }
-        chosen.push(best);
+      }
+      if (keys.length <= slots && (!fgSet || keys.every((k) => fgSet.has(k)))) return head.concat(keys);
+
+      const pool = fgIds ? fgIds.filter((k) => k !== universal) : keys;
+      const H = keys.length, C = pool.length;
+      if (C === 0) return head;
+      const fWts = new Float64Array(fWtsList);
+
+      const cand = fgIds
+        ? Array.from({ length: C }, (_, i) => i)
+        : Array.from({ length: H }, (_, i) => i).sort((a, b) => fWts[b] - fWts[a]).slice(0, 64);
+      const M = cand.length;
+      const targetSlots = Math.min(slots, M);
+      if (targetSlots <= 0) return head;
+
+      // Candidate-major layout D[m * H + j] gives sequential stride-1 reads in the hot j-loops
+      const D = new Float32Array(M * H);
+      for (let m = 0; m < M; m++) {
+        const pm = pool[cand[m]];
+        const mOff = m * H;
+        for (let j = 0; j < H; j++) D[mOff + j] = dist(keys[j], pm);
       }
 
-      let current = errorWith(restWithout(chosen, 0), chosen[0]);
+      const base = new Float64Array(H);
+      const curMin = new Float64Array(H);
+      for (let j = 0; j < H; j++) {
+        const b = universal !== -1 ? dist(keys[j], universal) : Infinity;
+        base[j] = b;
+        curMin[j] = b;
+      }
+
+      const chosen = new Int32Array(targetSlots);
+      const inChosen = new Uint8Array(M);
+      let chosenLen = 0;
+      while (chosenLen < targetSlots) {
+        let best = -1, bestErr = Infinity;
+        for (let m = 0; m < M; m++) {
+          if (inChosen[m]) continue;
+          const mOff = m * H;
+          let total = 0;
+          for (let j = 0; j < H; j++) {
+            const d = D[mOff + j];
+            total += fWts[j] * (d < curMin[j] ? d : curMin[j]);
+            if (total >= bestErr) break;
+          }
+          if (total < bestErr) { bestErr = total; best = m; }
+        }
+        if (best === -1) break;
+        chosen[chosenLen++] = best;
+        inChosen[best] = 1;
+        const bOff = best * H;
+        for (let j = 0; j < H; j++) {
+          const d = D[bOff + j];
+          if (d < curMin[j]) curMin[j] = d;
+        }
+      }
+      if (chosenLen === 0) return head;
+
+      // Track nearest + second-nearest distances per color so testing a slot swap is O(H) with no allocations
+      const best1 = new Float64Array(H);
+      const best2 = new Float64Array(H);
+      const owner1 = new Int32Array(H);
+      const recomputeBest = () => {
+        let total = 0;
+        for (let j = 0; j < H; j++) {
+          let b1 = base[j], b2 = Infinity, o1 = -1;
+          for (let s = 0; s < chosenLen; s++) {
+            const d = D[chosen[s] * H + j];
+            if (d < b1) { b2 = b1; b1 = d; o1 = s; }
+            else if (d < b2) { b2 = d; }
+          }
+          best1[j] = b1;
+          best2[j] = b2;
+          owner1[j] = o1;
+          total += fWts[j] * b1;
+        }
+        return total;
+      };
+
+      const rest = new Float64Array(H);
+      let current = recomputeBest();
       for (let round = 0, improved = true; improved && round < 8; round++) {
         improved = false;
-        for (let s = 0; s < chosen.length; s++) {
-          const rest = restWithout(chosen, s);
-          for (const c of cand) {
-            if (chosen.includes(c)) continue;
-            const e = errorWith(rest, c);
-            if (e < current - 1e-12) { current = e; chosen[s] = c; improved = true; }
+        for (let s = 0; s < chosenLen; s++) {
+          for (let j = 0; j < H; j++) {
+            rest[j] = owner1[j] === s ? best2[j] : best1[j];
+          }
+          let bestM = -1, bestErr = current - 1e-12;
+          for (let m = 0; m < M; m++) {
+            if (inChosen[m]) continue;
+            const mOff = m * H;
+            let total = 0;
+            for (let j = 0; j < H; j++) {
+              const d = D[mOff + j];
+              total += fWts[j] * (d < rest[j] ? d : rest[j]);
+              if (total >= bestErr) break;
+            }
+            if (total < bestErr) { bestErr = total; bestM = m; }
+          }
+          if (bestM !== -1) {
+            inChosen[chosen[s]] = 0;
+            chosen[s] = bestM;
+            inChosen[bestM] = 1;
+            current = recomputeBest();
+            improved = true;
           }
         }
       }
-      return head.concat(chosen.map((i) => pool[i]));
+
+      const out = head.slice();
+      for (let s = 0; s < chosenLen; s++) out.push(pool[cand[chosen[s]]]);
+      return out;
     };
 
     if (tilePalettes > 0) {
       // Farthest-first init: start from the global palette, then seed from the worst-served tile
-      const palettes = [buildPalette(global)];
+      const palettes = [buildPalette(globalIds, globalWts)];
       while (palettes.length < tilePalettes) {
         let worst = null, worstCost = 0;
         for (const t of tiles) {
           let c = Infinity;
-          for (const pal of palettes) c = Math.min(c, cost(t.hist, pal));
+          for (let p = 0; p < palettes.length; p++) {
+            const pc = cost(t.ids, t.wts, palettes[p]);
+            if (pc < c) c = pc;
+          }
           if (c > worstCost) { worstCost = c; worst = t; }
         }
         if (!worst) break;
-        palettes.push(buildPalette(worst.hist));
+        palettes.push(buildPalette(worst.ids, worst.wts));
       }
 
-      let assign = new Array(tiles.length).fill(-1);
+      const assign = new Int32Array(tiles.length).fill(-1);
+      const mergedCounts = new Int32Array(U);
+      const touched = new Int32Array(U);
       for (let iter = 0; iter < 8; iter++) {
         let changed = false;
-        tiles.forEach((t, i) => {
+        for (let i = 0; i < tiles.length; i++) {
+          const t = tiles[i];
           let best = 0, bestCost = Infinity;
-          palettes.forEach((pal, p) => {
-            const c = cost(t.hist, pal);
+          for (let p = 0; p < palettes.length; p++) {
+            const c = cost(t.ids, t.wts, palettes[p]);
             if (c < bestCost) { bestCost = c; best = p; }
-          });
+          }
           if (assign[i] !== best) { assign[i] = best; changed = true; }
-        });
+        }
         if (!changed) break;
-        palettes.forEach((pal, p) => {
-          const merged = new Map();
-          tiles.forEach((t, i) => {
-            if (assign[i] !== p) return;
-            for (const [key, n] of t.hist) merged.set(key, (merged.get(key) || 0) + n);
-          });
-          if (merged.size) palettes[p] = buildPalette(merged);
-        });
+        for (let p = 0; p < palettes.length; p++) {
+          let tCount = 0;
+          for (let i = 0; i < tiles.length; i++) {
+            if (assign[i] !== p) continue;
+            const ids = tiles[i].ids, wts = tiles[i].wts;
+            for (let j = 0; j < ids.length; j++) {
+              const id = ids[j];
+              if (mergedCounts[id] === 0) touched[tCount++] = id;
+              mergedCounts[id] += wts[j];
+            }
+          }
+          if (tCount > 0) {
+            const mIds = new Int32Array(tCount);
+            const mWts = new Int32Array(tCount);
+            for (let k = 0; k < tCount; k++) {
+              const id = touched[k];
+              mIds[k] = id;
+              mWts[k] = mergedCounts[id];
+              mergedCounts[id] = 0;
+            }
+            palettes[p] = buildPalette(mIds, mWts);
+          }
+        }
       }
-      tiles.forEach((t, i) => { t.pal = palettes[assign[i]]; });
+      for (let i = 0; i < tiles.length; i++) tiles[i].pal = palettes[assign[i]];
     } else {
       // With a shared backdrop, a tile that already fits still has to spend a slot on it
-      for (const t of tiles) t.pal = universal === null && !fg && t.hist.size <= tileColors ? null : buildPalette(t.hist);
+      for (const t of tiles) {
+        t.pal = universal === -1 && !fgIds && t.ids.length <= tileColors ? null : buildPalette(t.ids, t.wts);
+      }
     }
 
+    const remapKey = new Int32Array(U);
     for (const t of tiles) {
-      if (!t.pal || t.hist.size === 0) continue;
-      const remap = new Map();
-      for (const key of t.hist.keys()) {
-        let best = t.pal[0], bestD = Infinity;
-        for (const p of t.pal) {
-          const d = dist(key, p);
-          if (d < bestD) { bestD = d; best = p; }
+      if (!t.pal || t.ids.length === 0) continue;
+      const pal = t.pal, pLen = pal.length;
+      for (let j = 0; j < t.ids.length; j++) {
+        const id = t.ids[j];
+        let best = pal[0], bestD = dist(id, pal[0]);
+        for (let p = 1; p < pLen; p++) {
+          const d = dist(id, pal[p]);
+          if (d < bestD) { bestD = d; best = pal[p]; }
         }
-        remap.set(key, best);
+        remapKey[id] = idToKey[best];
       }
       for (let y = t.ty; y < Math.min(h, t.ty + th); y++) {
         for (let x = t.tx; x < Math.min(w, t.tx + tw); x++) {
           const i = (y * w + x) * 4;
           if (data[i + 3] === 0) continue;
-          const key = remap.get((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+          const key = remapKey[keyToId.get((data[i] << 16) | (data[i + 1] << 8) | data[i + 2])];
           data[i] = key >> 16;
           data[i + 1] = (key >> 8) & 255;
           data[i + 2] = key & 255;
@@ -1639,13 +1846,14 @@
       opts = {};
     }
 
-    const ditherType = opts.ditherType || (opts.paletteDither ? 'floyd' : 'none');
+    const requestedDither = opts.ditherType || (opts.paletteDither ? 'floyd' : 'none');
     let ditherAmount = 1.0;
     if (opts.ditherAmount !== undefined) {
       ditherAmount = Number(opts.ditherAmount);
-    } else if (ditherType !== 'none') {
+    } else if (requestedDither !== 'none') {
       ditherAmount = 0.8;
     }
+    const ditherType = ditherAmount <= 0 ? 'none' : requestedDither;
     const colorMetric = opts.colorMetric === 'redmean' ? 'redmean' : (opts.colorMetric === 'ciede2000' ? 'ciede2000' : 'oklab');
 
     const precomputed = precomputePaletteOklab(palette);
@@ -1659,6 +1867,16 @@
 
     // Nearest-match caches keyed by exact 24-bit color
     const oklabCache = new Map();
+    const palLen = precomputed.length;
+    const palL = new Float64Array(palLen);
+    const palA = new Float64Array(palLen);
+    const palB = new Float64Array(palLen);
+    for (let i = 0; i < palLen; i++) {
+      palL[i] = precomputed[i].L;
+      palA[i] = precomputed[i].a;
+      palB[i] = precomputed[i].b;
+    }
+    const tmpLab = new Float64Array(3);
 
     function closestOklabIdx(r, g, b) {
       const ir = Math.max(0, Math.min(255, Math.round(r)));
@@ -1667,12 +1885,16 @@
       const key = (ir << 16) | (ig << 8) | ib;
       const cached = oklabCache.get(key);
       if (cached !== undefined) return cached;
-      const [L, a, b_] = rgbToOklab(ir, ig, ib);
+      linearToLmsInto(sRGBtoLinear[ir], sRGBtoLinear[ig], sRGBtoLinear[ib], tmpLab);
+      lmsToOklabInto(tmpLab[0], tmpLab[1], tmpLab[2], tmpLab);
+      const L = tmpLab[0], a = tmpLab[1], b_ = tmpLab[2];
       let bestDist = Infinity;
       let bestIdx = 0;
-      for (let i = 0; i < precomputed.length; i++) {
-        const pal = precomputed[i];
-        const dist = colorDistOklabSq(L, a, b_, pal.L, pal.a, pal.b);
+      for (let i = 0; i < palLen; i++) {
+        const dL = L - palL[i];
+        const da = a - palA[i];
+        const db = b_ - palB[i];
+        const dist = dL * dL + da * da + db * db;
         if (dist < bestDist) {
           bestDist = dist;
           bestIdx = i;
@@ -1836,10 +2058,17 @@
         let plan = plans.get(key);
         if (plan) return plan;
 
-        const a = closestIdx(r, g, b) * 3;
-        const t0 = linPal[a] + ditherAmount * (sRGBtoLinear[r] - linPal[a]);
-        const t1 = linPal[a + 1] + ditherAmount * (sRGBtoLinear[g] - linPal[a + 1]);
-        const t2 = linPal[a + 2] + ditherAmount * (sRGBtoLinear[b] - linPal[a + 2]);
+        let t0, t1, t2;
+        if (ditherAmount >= 1.0) {
+          t0 = sRGBtoLinear[r];
+          t1 = sRGBtoLinear[g];
+          t2 = sRGBtoLinear[b];
+        } else {
+          const a = closestIdx(r, g, b) * 3;
+          t0 = linPal[a] + ditherAmount * (sRGBtoLinear[r] - linPal[a]);
+          t1 = linPal[a + 1] + ditherAmount * (sRGBtoLinear[g] - linPal[a + 1]);
+          t2 = linPal[a + 2] + ditherAmount * (sRGBtoLinear[b] - linPal[a + 2]);
+        }
         linearToLmsInto(t0, t1, t2, target);
         lmsToOklabInto(target[0], target[1], target[2], target);
 
@@ -2490,14 +2719,27 @@
       return buf;
     }
     const bg = hexToRgba(hexColor);
+    const bgR = bg[0], bgG = bg[1], bgB = bg[2], bgA = bg[3];
     const data = buf.data;
     const len = data.length;
     for (let i = 0; i < len; i += 4) {
-      if (data[i + 3] <= 0) {
-        data[i] = bg[0];
-        data[i + 1] = bg[1];
-        data[i + 2] = bg[2];
-        data[i + 3] = bg[3];
+      const a = data[i + 3];
+      if (a === 255) continue;
+      if (a === 0) {
+        data[i] = bgR;
+        data[i + 1] = bgG;
+        data[i + 2] = bgB;
+        data[i + 3] = bgA;
+      } else {
+        const sa = a / 255;
+        const da = (bgA / 255) * (1 - sa);
+        const outA = sa + da;
+        if (outA > 0) {
+          data[i] = Math.round((data[i] * sa + bgR * da) / outA);
+          data[i + 1] = Math.round((data[i + 1] * sa + bgG * da) / outA);
+          data[i + 2] = Math.round((data[i + 2] * sa + bgB * da) / outA);
+          data[i + 3] = Math.round(outA * 255);
+        }
       }
     }
     return buf;

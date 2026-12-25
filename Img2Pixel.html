@@ -166,7 +166,14 @@
     }
     .btn:hover { background: var(--btn-hover); }
     .btn:active { background: var(--btn-active); }
-    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .btn:disabled { opacity: .4; cursor: default; pointer-events: none; }
+    .btn:focus-visible,
+    .btn-icon:focus-visible,
+    .tab-btn:focus-visible,
+    .seg-btn:focus-visible,
+    .dropdown-item:focus-visible,
+    .swatch:focus-visible,
+    .help-tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .btn-primary {
       background: var(--accent);
       color: var(--accent-text);
@@ -211,7 +218,9 @@
       flex-direction: column;
       overflow: hidden;
     }
-    .insp-seg { padding: 10px 12px 0; }
+    .insp-seg { margin: 10px 12px 0; display: flex; }
+    .insp-seg .seg-btn { flex: 1; padding: 4px 6px; }
+    .inspector-backdrop { display: none; }
     .inspector-panels {
       flex: 1;
       overflow-y: auto;
@@ -414,6 +423,8 @@
     }
     .swatch {
       width: 14px; height: 14px;
+      border: none;
+      padding: 0;
       border-radius: 4px;
       box-shadow: inset 0 0 0 1px rgba(0,0,0,.15);
       cursor: default;
@@ -654,6 +665,7 @@
       height: 100%;
       pointer-events: none;
       display: none;
+      mix-blend-mode: difference;
     }
 
     /* Bottom HUD / Status Bar */
@@ -783,6 +795,13 @@
         transition: transform .2s ease;
       }
       .inspector.open { transform: translateX(0); }
+      .inspector-backdrop.open {
+        display: block;
+        position: absolute;
+        inset: 0;
+        background: rgba(0,0,0,.35);
+        z-index: 25;
+      }
       #btnInspector { display: inline-flex; }
     }
     @media (min-width: 1101px) {
@@ -861,14 +880,14 @@
 
       <span class="header-sep"></span>
 
-      <button class="btn-icon" id="btnInspector" title="Toggle settings" aria-label="Toggle settings">
+      <button class="btn-icon" id="btnInspector" title="Toggle settings" aria-label="Toggle settings" aria-expanded="false" aria-controls="inspector">
         <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M10 3v10"/></svg>
       </button>
 
       <button class="btn" id="btnReset" title="Reset all settings to defaults">Reset</button>
 
       <div class="menu-wrap">
-        <button class="btn-icon" id="btnMenu" title="More" aria-label="More options" aria-haspopup="true">
+        <button class="btn-icon" id="btnMenu" title="More" aria-label="More options" aria-haspopup="true" aria-expanded="false" aria-controls="menuDropdown">
           <svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none"/></svg>
         </button>
         <div class="dropdown" id="menuDropdown">
@@ -885,19 +904,21 @@
   <!-- Studio Container -->
   <div class="studio-container">
 
+    <div class="inspector-backdrop" id="inspectorBackdrop"></div>
+
     <!-- Left Sidebar Settings -->
     <div class="inspector" id="inspector">
       <div class="insp-seg segmented" role="tablist">
-        <button class="seg-btn active" data-segment="pixel" role="tab">Pixel</button>
-        <button class="seg-btn" data-segment="color" role="tab">Color</button>
-        <button class="seg-btn" data-segment="detail" role="tab">Detail</button>
-        <button class="seg-btn" data-segment="stroke" role="tab">Stroke</button>
+        <button class="seg-btn active" data-segment="pixel" role="tab" aria-selected="true">Pixel</button>
+        <button class="seg-btn" data-segment="color" role="tab" aria-selected="false">Color</button>
+        <button class="seg-btn" data-segment="detail" role="tab" aria-selected="false">Detail</button>
+        <button class="seg-btn" data-segment="stroke" role="tab" aria-selected="false">Stroke</button>
       </div>
       <div class="inspector-panels">
 
         <div class="inspector-panel active" data-panel="pixel">
           <div class="form-group">
-            <label class="form-label-row">
+            <label class="form-label-row" for="stylePresetSelect">
               <span class="form-label">Preset<span class="help-tip" data-tip="Emulate classic hardware: its screen size, pixel shape, palette, and color limits. Greyscale and Sticker are looks rather than hardware.">?</span></span>
             </label>
             <select id="stylePresetSelect">
@@ -925,8 +946,8 @@
 
           <div class="form-group">
             <div class="form-label-row">
-              <span class="form-label">Pixelate Factor<span class="help-tip" data-tip="Downscale multiplier — higher means chunkier pixels.">?</span></span>
-              <input type="number" class="form-val-input" id="valPixelate" value="4.0" min="1" max="50" step="0.1">
+              <label class="form-label" for="paramPixelate">Pixelate Factor<span class="help-tip" data-tip="Downscale multiplier — higher means chunkier pixels.">?</span></label>
+              <input type="number" class="form-val-input" id="valPixelate" aria-label="Pixelate Factor value" value="4.0" min="1" max="50" step="0.1">
             </div>
             <input type="range" id="paramPixelate" min="1.0" max="50.0" step="0.1" value="4.0">
           </div>
@@ -942,7 +963,7 @@
           </label>
 
           <div class="form-group">
-            <label class="form-label-row">
+            <label class="form-label-row" for="paramDownsampleMethod">
               <span class="form-label">Downsample Method<span class="help-tip" data-tip="Algorithm used to scale down before quantization.">?</span></span>
             </label>
             <select id="paramDownsampleMethod">
@@ -954,7 +975,7 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label-row">
+            <label class="form-label-row" for="paramPixelAspect">
               <span class="form-label">Pixel Aspect<span class="help-tip" data-tip="Width of each pixel relative to its height, matching hardware with non-square pixels.">?</span></span>
             </label>
             <select id="paramPixelAspect">
@@ -968,7 +989,7 @@
 
         <div class="inspector-panel" data-panel="color">
           <div class="form-group">
-            <label class="form-label-row"><span class="form-label">Source<span class="help-tip" data-tip="Generate colors from the image, use a built-in palette, or sample one from another image.">?</span></span></label>
+            <label class="form-label-row" for="paramPaletteMode"><span class="form-label">Source<span class="help-tip" data-tip="Generate colors from the image, use a built-in palette, or sample one from another image.">?</span></span></label>
             <select id="paramPaletteMode">
               <option value="adaptive" selected>Adaptive</option>
               <option value="web">Web Safe</option>
@@ -980,7 +1001,7 @@
 
           <!-- Built-in Palette Selector -->
           <div class="form-group" id="retroPresetGroup" style="display:none">
-            <label class="form-label-row"><span class="form-label">Palette<span class="help-tip" data-tip="Curated palettes from classic hardware and pixel artists.">?</span></span></label>
+            <label class="form-label-row" for="retroPaletteSelect"><span class="form-label">Palette<span class="help-tip" data-tip="Curated palettes from classic hardware and pixel artists.">?</span></span></label>
             <select id="retroPaletteSelect">
               <optgroup label="Nintendo">
                 <option value="GAMEBOY" selected>Game Boy</option>
@@ -1059,30 +1080,30 @@
           <!-- Colors count (for adaptive & custom mode) -->
           <div class="form-group" id="colorCountGroup">
             <div class="form-label-row">
-              <span class="form-label">Colors<span class="help-tip" data-tip="Number of colors generated (2–256).">?</span></span>
-              <input type="number" class="form-val-input" id="valColors" value="8" min="2" max="256" step="1">
+              <label class="form-label" for="paramColors">Colors<span class="help-tip" data-tip="Number of colors generated (2–256).">?</span></label>
+              <input type="number" class="form-val-input" id="valColors" aria-label="Colors count value" value="8" min="2" max="256" step="1">
             </div>
             <input type="range" id="paramColors" min="2" max="256" step="1" value="8">
           </div>
 
           <!-- Active Palette Swatches Bar -->
           <div class="form-group">
-            <label class="form-label-row">
-              <span class="form-label">Swatches<span class="help-tip" data-tip="Colors used in the current result. Click a swatch to copy its hex code.">?</span></span>
+            <div class="form-label-row">
+              <span class="form-label">Swatches<span class="help-tip" data-tip="Active palette colors. Click a swatch to copy its hex code.">?</span></span>
               <span class="form-val" id="valSwatchCount">4 colors</span>
-            </label>
+            </div>
             <div class="palette-swatches" id="paletteSwatchesContainer"></div>
           </div>
 
           <!-- Custom Palette File Upload -->
           <div class="form-group" id="customPaletteGroup" style="display:none">
-            <label class="form-label-row"><span class="form-label">Image<span class="help-tip" data-tip="Sample a palette from an uploaded image.">?</span></span></label>
+            <span class="form-label-row"><span class="form-label">Image<span class="help-tip" data-tip="Sample a palette from an uploaded image.">?</span></span></span>
             <button class="btn" id="btnUploadPalette">Choose Image…</button>
             <input type="file" id="paletteFileInput" accept="image/*" hidden>
           </div>
 
-          <div class="form-group">
-            <label class="form-label-row">
+          <div class="form-group" id="quantizerGroup">
+            <label class="form-label-row" for="paramQuantizerMethod">
               <span class="form-label">Quantizer<span class="help-tip" data-tip="How colors are clustered into the target palette.">?</span></span>
             </label>
             <select id="paramQuantizerMethod">
@@ -1094,7 +1115,7 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label-row">
+            <label class="form-label-row" for="paramColorMetric">
               <span class="form-label">Color Matching<span class="help-tip" data-tip="Distance formula used to match pixels to palette colors.">?</span></span>
             </label>
             <select id="paramColorMetric">
@@ -1105,7 +1126,7 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label-row">
+            <label class="form-label-row" for="paramColorDepth">
               <span class="form-label">Bit Depth<span class="help-tip" data-tip="Snaps palette colors to the hardware's bits per channel.">?</span></span>
             </label>
             <select id="paramColorDepth">
@@ -1118,7 +1139,7 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label-row">
+            <label class="form-label-row" for="paramTileSize">
               <span class="form-label">Tile Limit<span class="help-tip" data-tip="Caps the colors inside each tile or scanline, like hardware attribute limits.">?</span></span>
             </label>
             <select id="paramTileSize">
@@ -1130,7 +1151,7 @@
           </div>
 
           <div class="form-group" id="tileColorsGroup" style="display:none">
-            <label class="form-label-row">
+            <label class="form-label-row" for="paramTileColors">
               <span class="form-label">Colors per Tile<span class="help-tip" data-tip="Most-used colors kept in each tile; others snap to the nearest kept color.">?</span></span>
             </label>
             <select id="paramTileColors">
@@ -1144,7 +1165,7 @@
           </div>
 
           <div class="form-group" id="tilePalettesGroup" style="display:none">
-            <label class="form-label-row">
+            <label class="form-label-row" for="paramTilePalettes">
               <span class="form-label">Shared Palettes<span class="help-tip" data-tip="Tiles must pick from this many shared palettes, like GBC (8), NES (4), or Master System (2).">?</span></span>
             </label>
             <select id="paramTilePalettes">
@@ -1161,7 +1182,7 @@
           </label>
 
           <div class="form-group" id="tileForegroundGroup" style="display:none">
-            <label class="form-label-row">
+            <label class="form-label-row" for="paramTileForeground">
               <span class="form-label">Foreground Colors<span class="help-tip" data-tip="Limits each tile's other colors to the first palette entries, like VIC-20 hi-res character colors (0-7).">?</span></span>
             </label>
             <select id="paramTileForeground">
@@ -1174,7 +1195,7 @@
         <div class="inspector-panel" data-panel="detail">
           <!-- Dither Controls -->
           <div class="form-group">
-            <label class="form-label-row">
+            <label class="form-label-row" for="paramDitherType">
               <span class="form-label">Dithering<span class="help-tip" data-tip="Patterned dots that simulate extra tones and gradients.">?</span></span>
             </label>
             <select id="paramDitherType">
@@ -1192,21 +1213,21 @@
           </div>
 
           <div class="form-group" id="ditherAmountGroup" style="display:none">
-            <div class="form-label-row"><span class="form-label">Dither Amount<span class="help-tip" data-tip="Intensity of the dither pattern (0–100%).">?</span></span><input type="number" class="form-val-input" id="valDitherAmount" value="80" min="0" max="100" step="5"></div>
+            <div class="form-label-row"><label class="form-label" for="paramDitherAmount">Dither Amount<span class="help-tip" data-tip="Intensity of the dither pattern (0–100%).">?</span></label><input type="number" class="form-val-input" id="valDitherAmount" aria-label="Dither Amount value" value="80" min="0" max="100" step="5"></div>
             <input type="range" id="paramDitherAmount" min="0" max="100" step="5" value="80">
           </div>
 
           <div class="form-group">
             <div class="form-label-row">
-              <span class="form-label">Saturation<span class="help-tip" data-tip="Boost saturation before palette reduction to keep colors vibrant.">?</span></span>
-              <input type="number" class="form-val-input" id="valEnhance" value="1.2" min="0" max="5" step="0.1">
+              <label class="form-label" for="paramEnhance">Saturation<span class="help-tip" data-tip="Boost saturation before palette reduction to keep colors vibrant.">?</span></label>
+              <input type="number" class="form-val-input" id="valEnhance" aria-label="Saturation value" value="1.2" min="0" max="5" step="0.1">
             </div>
             <input type="range" id="paramEnhance" min="0.0" max="5.0" step="0.1" value="1.2">
           </div>
           <div class="form-group">
             <div class="form-label-row">
-              <span class="form-label">Alpha Threshold<span class="help-tip" data-tip="Alpha cutoff (0–255): pixels below become transparent.">?</span></span>
-              <input type="number" class="form-val-input" id="valRefineEdges" value="160" min="0" max="255" step="5">
+              <label class="form-label" for="paramRefineEdges">Alpha Threshold<span class="help-tip" data-tip="Alpha cutoff (0–255): pixels below become transparent.">?</span></label>
+              <input type="number" class="form-val-input" id="valRefineEdges" aria-label="Alpha Threshold value" value="160" min="0" max="255" step="5">
             </div>
             <input type="range" id="paramRefineEdges" min="0" max="255" step="5" value="160">
           </div>
@@ -1218,15 +1239,15 @@
           </label>
           <div class="form-group">
             <div class="form-label-row">
-              <span class="form-label">Smoothing<span class="help-tip" data-tip="Absorbs outlier pixels into neighboring regions.">?</span></span>
-              <input type="number" class="form-val-input" id="valSmooth" value="1" min="0" max="8" step="1">
+              <label class="form-label" for="paramSmooth">Smoothing<span class="help-tip" data-tip="Absorbs outlier pixels into neighboring regions.">?</span></label>
+              <input type="number" class="form-val-input" id="valSmooth" aria-label="Smoothing value" value="1" min="0" max="8" step="1">
             </div>
             <input type="range" id="paramSmooth" min="0" max="8" step="1" value="1">
           </div>
-          <div class="form-group">
+          <div class="form-group" id="smoothIterGroup">
             <div class="form-label-row">
-              <span class="form-label">Smoothing Passes<span class="help-tip" data-tip="How many smoothing passes to run.">?</span></span>
-              <input type="number" class="form-val-input" id="valSmoothIter" value="2" min="1" max="5" step="1">
+              <label class="form-label" for="paramSmoothIter">Smoothing Passes<span class="help-tip" data-tip="How many smoothing passes to run.">?</span></label>
+              <input type="number" class="form-val-input" id="valSmoothIter" aria-label="Smoothing Passes value" value="2" min="1" max="5" step="1">
             </div>
             <input type="range" id="paramSmoothIter" min="1" max="5" step="1" value="2">
           </div>
@@ -1235,7 +1256,7 @@
         <div class="inspector-panel" data-panel="stroke">
           <div class="insp-group-title">Outline</div>
           <div class="form-group">
-            <label class="form-label-row"><span class="form-label">Placement<span class="help-tip" data-tip="Outline placement around the sprite silhouette.">?</span></span></label>
+            <label class="form-label-row" for="paramStrokeType"><span class="form-label">Placement<span class="help-tip" data-tip="Outline placement around the sprite silhouette.">?</span></span></label>
             <select id="paramStrokeType">
               <option value="none" selected>None</option>
               <option value="outside">Outside</option>
@@ -1248,16 +1269,16 @@
           </div>
           <div class="form-group">
             <div class="form-label-row">
-              <span class="form-label">Opacity<span class="help-tip" data-tip="Outline visibility from 0 to 1.">?</span></span>
-              <input type="number" class="form-val-input" id="valStrokeOpacity" value="0.00" min="0" max="1" step="0.05">
+              <label class="form-label" for="paramStrokeOpacity">Opacity<span class="help-tip" data-tip="Outline visibility from 0 to 1.">?</span></label>
+              <input type="number" class="form-val-input" id="valStrokeOpacity" aria-label="Outline Opacity value" value="1.00" min="0" max="1" step="0.05">
             </div>
-            <input type="range" id="paramStrokeOpacity" min="0.0" max="1.0" step="0.05" value="0.0">
+            <input type="range" id="paramStrokeOpacity" min="0.0" max="1.0" step="0.05" value="1.0">
           </div>
           <div class="form-group">
-            <label class="form-label-row"><span class="form-label">Color<span class="help-tip" data-tip="Color of the outline stroke.">?</span></span></label>
+            <label class="form-label-row" for="paramStrokeColor"><span class="form-label">Color<span class="help-tip" data-tip="Color of the outline stroke.">?</span></span></label>
             <div class="color-row">
               <input type="color" id="paramStrokeColor" value="#000000">
-              <input type="text" id="paramStrokeColorHex" value="#000000">
+              <input type="text" id="paramStrokeColorHex" aria-label="Outline color hex" value="#000000">
             </div>
           </div>
           <label class="checkbox-label">
@@ -1277,18 +1298,18 @@
           </label>
           <div class="form-group">
             <div class="form-label-row">
-              <span class="form-label">Inner Contours<span class="help-tip" data-tip="Draw contours between contrasting colors inside the sprite.">?</span></span>
-              <input type="number" class="form-val-input" id="valStrokeOnColors" value="0.00" min="0" max="1" step="0.05">
+              <label class="form-label" for="paramStrokeOnColors">Inner Contours<span class="help-tip" data-tip="Draw contours between contrasting colors inside the sprite.">?</span></label>
+              <input type="number" class="form-val-input" id="valStrokeOnColors" aria-label="Inner Contours value" value="0.00" min="0" max="1" step="0.05">
             </div>
             <input type="range" id="paramStrokeOnColors" min="0.0" max="1.0" step="0.05" value="0.0">
           </div>
 
           <div class="insp-group-title">Background</div>
           <div class="form-group">
-            <label class="form-label-row"><span class="form-label">Fill Color<span class="help-tip" data-tip="Solid backdrop behind the sprite when transparency is off.">?</span></span></label>
+            <label class="form-label-row" for="paramBgColor"><span class="form-label">Fill Color<span class="help-tip" data-tip="Solid backdrop behind the sprite when transparency is off.">?</span></span></label>
             <div class="color-row">
               <input type="color" id="paramBgColor" value="#000000">
-              <input type="text" id="paramBgColorHex" value="#00000000" placeholder="#00000000 for transparent">
+              <input type="text" id="paramBgColorHex" aria-label="Background fill color hex" value="#00000000" placeholder="#00000000 for transparent">
             </div>
           </div>
           <label class="checkbox-label">
@@ -1306,10 +1327,10 @@
 
       <!-- Stage Viewport Toolbar -->
       <div class="stage-toolbar">
-        <div class="view-mode-tabs">
-          <button class="tab-btn active" id="tabSideBySide" data-mode="side">Side-by-Side</button>
-          <button class="tab-btn" id="tabSplit" data-mode="split">Split</button>
-          <button class="tab-btn" id="tabResult" data-mode="result">Result</button>
+        <div class="view-mode-tabs" role="tablist">
+          <button class="tab-btn active" role="tab" aria-selected="true" id="tabSideBySide" data-mode="side">Side-by-Side</button>
+          <button class="tab-btn" role="tab" aria-selected="false" id="tabSplit" data-mode="split">Split</button>
+          <button class="tab-btn" role="tab" aria-selected="false" id="tabResult" data-mode="result">Result</button>
         </div>
 
         <div class="zoom-controls">
@@ -1372,14 +1393,17 @@
 
   <!-- Export Dialog Modal -->
   <div class="modal-backdrop" id="exportModal">
-    <div class="modal-card">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
       <div class="modal-header">
-        <span>Export</span>
-        <button class="btn" id="btnCloseExport" data-close="exportModal">✕</button>
+        <span id="exportModalTitle">Export</span>
+        <button class="btn" id="btnCloseExport" data-close="exportModal" aria-label="Close export dialog">✕</button>
       </div>
       <div class="modal-body">
         <div class="form-group">
-          <label class="form-label">Size<span class="help-tip" data-tip="Output size: native sprite pixels or 2x–16x upscale.">?</span></label>
+          <div class="form-label-row">
+            <label class="form-label" for="exportScaleSelect">Size<span class="help-tip" data-tip="Output size: native sprite pixels or 2x–16x upscale.">?</span></label>
+            <span class="form-val" id="valExportDim"></span>
+          </div>
           <select id="exportScaleSelect">
             <option value="native" selected>1× (Native)</option>
             <option value="2">2×</option>
@@ -1390,7 +1414,7 @@
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">Format<span class="help-tip" data-tip="PNG/WebP keep transparency; JPEG flattens it.">?</span></label>
+          <label class="form-label" for="exportFormatSelect">Format<span class="help-tip" data-tip="PNG/WebP keep transparency; JPEG flattens it.">?</span></label>
           <select id="exportFormatSelect">
             <option value="image/png" selected>PNG</option>
             <option value="image/jpeg">JPEG</option>
@@ -1399,13 +1423,13 @@
         </div>
         <div class="form-group" id="exportQualityGroup" style="display:none">
           <div class="form-label-row">
-            <span class="form-label">Quality<span class="help-tip" data-tip="Compression quality for JPEG and WebP (10–100).">?</span></span>
-            <input type="number" class="form-val-input" id="valExportQuality" value="90" min="10" max="100" step="5">
+            <label class="form-label" for="exportQuality">Quality<span class="help-tip" data-tip="Compression quality for JPEG and WebP (10–100).">?</span></label>
+            <input type="number" class="form-val-input" id="valExportQuality" aria-label="Export quality value" value="90" min="10" max="100" step="5">
           </div>
           <input type="range" id="exportQuality" min="10" max="100" step="5" value="90">
         </div>
         <div class="form-group">
-          <label class="form-label">Filename<span class="help-tip" data-tip="Name used when downloading.">?</span></label>
+          <label class="form-label" for="exportFilenameInput">Filename<span class="help-tip" data-tip="Name used when downloading.">?</span></label>
           <input type="text" id="exportFilenameInput" value="sample_pixel.png">
         </div>
       </div>
@@ -1418,10 +1442,10 @@
 
   <!-- Hotkeys Modal Dialog -->
   <div class="modal-backdrop" id="hotkeysModal">
-    <div class="modal-card">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="hotkeysModalTitle">
       <div class="modal-header">
-        <span>Help &amp; Shortcuts</span>
-        <button class="btn" data-close="hotkeysModal">✕</button>
+        <span id="hotkeysModalTitle">Help &amp; Shortcuts</span>
+        <button class="btn" data-close="hotkeysModal" aria-label="Close help dialog">✕</button>
       </div>
       <div class="modal-body">
         <table class="hotkey-table">
@@ -1503,10 +1527,10 @@
 
   <!-- About Modal Dialog -->
   <div class="modal-backdrop" id="aboutModal">
-    <div class="modal-card">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="aboutModalTitle">
       <div class="modal-header">
-        <span>About Img2Pixel</span>
-        <button class="btn" data-close="aboutModal">✕</button>
+        <span id="aboutModalTitle">About Img2Pixel</span>
+        <button class="btn" data-close="aboutModal" aria-label="Close about dialog">✕</button>
       </div>
       <div class="modal-body">
         <div class="about-head">
@@ -3236,7 +3260,7 @@
         r = 0; g = 0; b = 0;
       }
       const [L, a, b_] = rgbToOklab(r, g, b);
-      return { r, g, b, L, a, b: b_, rgb: [r, g, b] };
+      return { r, g, L, a, b: b_, rgb: [r, g, b] };
     });
   }
 
@@ -3370,7 +3394,7 @@
         r = 0; g = 0; b = 0;
       }
       const [L, a, b_] = rgbToLab(r, g, b);
-      return { r, g, b, L, a, b: b_, rgb: [r, g, b] };
+      return { r, g, L, a, b: b_, rgb: [r, g, b] };
     });
   }
 
@@ -3438,17 +3462,24 @@
   function buildMedianCutPalette(buf, maxColors) {
     maxColors = Math.max(2, Math.min(256, Math.round(maxColors) || 8));
     const pixels = [];
+    const uniqueKeys = new Set();
     const data = buf.data;
     const step = Math.max(1, Math.floor(data.length / (4 * 5000))); // sample up to 5000 pixels
 
     for (let i = 0; i < data.length; i += 4 * step) {
       if (data[i + 3] > 64) {
-        pixels.push([data[i], data[i + 1], data[i + 2]]);
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        pixels.push([r, g, b]);
+        if (uniqueKeys.size <= maxColors) {
+          uniqueKeys.add((r << 16) | (g << 8) | b);
+        }
       }
     }
 
     if (pixels.length === 0) return [[0, 0, 0]];
-    if (pixels.length <= maxColors) return pixels;
+    if (uniqueKeys.size <= maxColors) {
+      return [...uniqueKeys].map((key) => [(key >> 16) & 255, (key >> 8) & 255, key & 255]);
+    }
 
     let boxes = [pixels];
     while (boxes.length < maxColors) {
@@ -3485,24 +3516,45 @@
 
       const targetBox = boxes.splice(splitIdx, 1)[0];
       targetBox.sort((a, b) => a[splitChannel] - b[splitChannel]);
-      const median = Math.floor(targetBox.length / 2);
+      let median = Math.floor(targetBox.length / 2);
+      // Avoid splitting through a run of identical values when a distinct boundary exists nearby
+      const pivot = targetBox[median][splitChannel];
+      if (targetBox[median - 1][splitChannel] === pivot) {
+        let left = median - 1;
+        while (left > 0 && targetBox[left - 1][splitChannel] === pivot) left--;
+        let right = median + 1;
+        while (right < targetBox.length && targetBox[right][splitChannel] === pivot) right++;
+        if (left > 0 && right < targetBox.length) {
+          median = (median - left) <= (right - median) ? left : right;
+        } else if (left > 0) {
+          median = left;
+        } else if (right < targetBox.length) {
+          median = right;
+        }
+      }
       boxes.push(targetBox.slice(0, median));
       boxes.push(targetBox.slice(median));
     }
 
-    return boxes.map((box) => {
+    const seen = new Set();
+    const out = [];
+    for (const box of boxes) {
       let sumR = 0, sumG = 0, sumB = 0;
       for (let i = 0; i < box.length; i++) {
         sumR += box[i][0];
         sumG += box[i][1];
         sumB += box[i][2];
       }
-      return [
-        Math.round(sumR / box.length),
-        Math.round(sumG / box.length),
-        Math.round(sumB / box.length)
-      ];
-    });
+      const r = Math.round(sumR / box.length);
+      const g = Math.round(sumG / box.length);
+      const b = Math.round(sumB / box.length);
+      const key = (r << 16) | (g << 8) | b;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push([r, g, b]);
+      }
+    }
+    return out;
   }
 
   // Wu's Fast Optimal 3D Variance Quantizer (Xiaolin Wu, Graphics Gems II)
@@ -3825,7 +3877,11 @@
     const validLocked = Array.isArray(lockedColors) ? lockedColors : [];
     if (samples.length === 0) {
       if (validLocked.length > 0) {
-        return validLocked.slice(0, targetK).map((c) => [c.r, c.g, c.b]);
+        return validLocked.slice(0, targetK).map((lc) => [
+          Math.max(0, Math.min(255, Math.round(Array.isArray(lc) ? lc[0] : lc.r))),
+          Math.max(0, Math.min(255, Math.round(Array.isArray(lc) ? lc[1] : lc.g))),
+          Math.max(0, Math.min(255, Math.round(Array.isArray(lc) ? lc[2] : lc.b)))
+        ]);
       }
       return [[0, 0, 0]];
     }
@@ -4451,26 +4507,34 @@
     const { width: w, height: h, data } = buf;
     const tw = tileSize === 'row' ? w : tileSize;
     const th = tileSize === 'row' ? 1 : tileSize;
-    const fg = foreground && foreground.length
-      ? foreground.map((c) => { const [r, g, b] = typeof c === 'string' ? hexToRgba(c) : c; return (r << 16) | (g << 8) | b; })
-      : null;
-    const labCache = new Map();
-    const lab = (key) => {
-      let v = labCache.get(key);
-      if (!v) {
-        v = rgbToOklab(key >> 16, (key >> 8) & 255, key & 255).slice();
-        labCache.set(key, v);
+
+    // Map distinct RGB colors to dense integer IDs so Oklab distances stay in flat typed arrays
+    const keyToId = new Map();
+    const idToKey = [];
+    const labCoords = [];
+    const intern = (key) => {
+      let id = keyToId.get(key);
+      if (id === undefined) {
+        id = idToKey.length;
+        keyToId.set(key, id);
+        idToKey.push(key);
+        const lab = rgbToOklab(key >> 16, (key >> 8) & 255, key & 255);
+        labCoords.push(lab[0], lab[1], lab[2]);
       }
-      return v;
-    };
-    const dist = (k1, k2) => {
-      const p = lab(k1), q = lab(k2);
-      return colorDistOklabSq(p[0], p[1], p[2], q[0], q[1], q[2]);
+      return id;
     };
 
-    // Per-tile histograms of opaque colors
+    const fgIds = foreground && foreground.length
+      ? [...new Set(foreground.map((c) => {
+          const [r, g, b] = typeof c === 'string' ? hexToRgba(c) : c;
+          return intern((r << 16) | (g << 8) | b);
+        }))]
+      : null;
+    const fgSet = fgIds ? new Set(fgIds) : null;
+
+    // Per-tile histograms of opaque colors stored as compact typed arrays
     const tiles = [];
-    const global = new Map();
+    const globalCounts = new Map();
     for (let ty = 0; ty < h; ty += th) {
       for (let tx = 0; tx < w; tx += tw) {
         const hist = new Map();
@@ -4478,28 +4542,98 @@
           for (let x = tx; x < Math.min(w, tx + tw); x++) {
             const i = (y * w + x) * 4;
             if (data[i + 3] === 0) continue;
-            const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
-            hist.set(key, (hist.get(key) || 0) + 1);
-            global.set(key, (global.get(key) || 0) + 1);
+            const id = intern((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+            hist.set(id, (hist.get(id) || 0) + 1);
+            globalCounts.set(id, (globalCounts.get(id) || 0) + 1);
           }
         }
-        tiles.push({ tx, ty, hist, pal: null });
+        const n = hist.size;
+        const ids = new Int32Array(n);
+        const wts = new Int32Array(n);
+        let k = 0;
+        for (const [id, count] of hist) {
+          ids[k] = id;
+          wts[k] = count;
+          k++;
+        }
+        tiles.push({ tx, ty, ids, wts, pal: null });
       }
     }
-    if (global.size === 0) return buf;
+    if (globalCounts.size === 0) return buf;
 
-    let universal = null;
-    if (sharedColor) {
-      let best = -1;
-      for (const [key, n] of global) if (n > best) { best = n; universal = key; }
+    const U = idToKey.length;
+    const colL = new Float32Array(U);
+    const colA = new Float32Array(U);
+    const colB = new Float32Array(U);
+    for (let i = 0; i < U; i++) {
+      colL[i] = labCoords[i * 3];
+      colA[i] = labCoords[i * 3 + 1];
+      colB[i] = labCoords[i * 3 + 2];
     }
 
-    const cost = (hist, pal) => {
+    let distMat = null;
+    if (U <= 512) {
+      distMat = new Float32Array(U * U);
+      for (let i = 0; i < U; i++) {
+        const li = colL[i], ai = colA[i], bi = colB[i];
+        const rowI = i * U;
+        for (let j = i + 1; j < U; j++) {
+          const dL = li - colL[j], da = ai - colA[j], db = bi - colB[j];
+          const d = dL * dL + da * da + db * db;
+          distMat[rowI + j] = d;
+          distMat[j * U + i] = d;
+        }
+      }
+    }
+    const dist = distMat
+      ? (u, v) => distMat[u * U + v]
+      : (u, v) => {
+          const dL = colL[u] - colL[v], da = colA[u] - colA[v], db = colB[u] - colB[v];
+          return dL * dL + da * da + db * db;
+        };
+
+    const gLen = globalCounts.size;
+    const globalIds = new Int32Array(gLen);
+    const globalWts = new Int32Array(gLen);
+    let universal = -1;
+    let bestGlobal = -1;
+    {
+      let k = 0;
+      for (const [id, count] of globalCounts) {
+        globalIds[k] = id;
+        globalWts[k] = count;
+        if (sharedColor && count > bestGlobal) {
+          bestGlobal = count;
+          universal = id;
+        }
+        k++;
+      }
+    }
+
+    const cost = (ids, wts, pal) => {
+      const n = ids.length, pLen = pal.length;
+      if (n === 0 || pLen === 0) return 0;
       let total = 0;
-      for (const [key, n] of hist) {
-        let m = Infinity;
-        for (const p of pal) m = Math.min(m, dist(key, p));
-        total += n * m;
+      if (distMat) {
+        for (let i = 0; i < n; i++) {
+          const row = ids[i] * U;
+          let m = distMat[row + pal[0]];
+          for (let p = 1; p < pLen; p++) {
+            const d = distMat[row + pal[p]];
+            if (d < m) m = d;
+          }
+          total += wts[i] * m;
+        }
+      } else {
+        for (let i = 0; i < n; i++) {
+          const u = ids[i];
+          let m = dist(u, pal[0]);
+          for (let p = 1; p < pLen; p++) {
+            const d = dist(u, pal[p]);
+            if (d < m) m = d;
+          }
+          total += wts[i] * m;
+        }
       }
       return total;
     };
@@ -4507,117 +4641,214 @@
     // Greedy palette (add the color that most lowers weighted error), then a k-medoids swap pass,
     // since greedy can lock in an in-between color. Candidates are the 64 most-used colors, or every
     // allowed foreground color.
-    const buildPalette = (hist) => {
-      const keys = [...hist.keys()].filter((k) => k !== universal);
-      const head = universal !== null ? [universal] : [];
+    const buildPalette = (ids, wts) => {
+      const head = universal !== -1 ? [universal] : [];
       const slots = tileColors - head.length;
-      if (keys.length <= slots && (!fg || keys.every((k) => fg.includes(k)))) return head.concat(keys);
+      if (slots <= 0) return head;
 
-      // D[j * C + c]: distance from tile color j to candidate pool color c
-      const pool = fg ? fg.filter((k) => k !== universal) : keys;
-      const H = keys.length, C = pool.length;
-      const wts = keys.map((k) => hist.get(k));
-      const D = new Float64Array(H * C);
-      for (let j = 0; j < H; j++) for (let c = 0; c < C; c++) D[j * C + c] = dist(keys[j], pool[c]);
-      const base = keys.map((k) => (universal !== null ? dist(k, universal) : Infinity));
-      const cand = fg ? [...pool.keys()] : [...keys.keys()].sort((a, b) => wts[b] - wts[a]).slice(0, 64);
-
-      // Error of the palette whose per-color nearest distance (excluding c) is `rest`, plus candidate c
-      const errorWith = (rest, c) => {
-        let total = 0;
-        for (let j = 0; j < H; j++) total += wts[j] * Math.min(rest[j], D[j * C + c]);
-        return total;
-      };
-      const restWithout = (chosen, skip) => base.map((b, j) => {
-        let m = b;
-        for (let s = 0; s < chosen.length; s++) if (s !== skip) m = Math.min(m, D[j * C + chosen[s]]);
-        return m;
-      });
-
-      const chosen = [];
-      while (chosen.length < Math.min(slots, cand.length)) {
-        const rest = restWithout(chosen, -1);
-        let best = -1, bestErr = Infinity;
-        for (const c of cand) {
-          if (chosen.includes(c)) continue;
-          const e = errorWith(rest, c);
-          if (e < bestErr) { bestErr = e; best = c; }
+      const keys = [];
+      const fWtsList = [];
+      for (let i = 0; i < ids.length; i++) {
+        if (ids[i] !== universal) {
+          keys.push(ids[i]);
+          fWtsList.push(wts[i]);
         }
-        chosen.push(best);
+      }
+      if (keys.length <= slots && (!fgSet || keys.every((k) => fgSet.has(k)))) return head.concat(keys);
+
+      const pool = fgIds ? fgIds.filter((k) => k !== universal) : keys;
+      const H = keys.length, C = pool.length;
+      if (C === 0) return head;
+      const fWts = new Float64Array(fWtsList);
+
+      const cand = fgIds
+        ? Array.from({ length: C }, (_, i) => i)
+        : Array.from({ length: H }, (_, i) => i).sort((a, b) => fWts[b] - fWts[a]).slice(0, 64);
+      const M = cand.length;
+      const targetSlots = Math.min(slots, M);
+      if (targetSlots <= 0) return head;
+
+      // Candidate-major layout D[m * H + j] gives sequential stride-1 reads in the hot j-loops
+      const D = new Float32Array(M * H);
+      for (let m = 0; m < M; m++) {
+        const pm = pool[cand[m]];
+        const mOff = m * H;
+        for (let j = 0; j < H; j++) D[mOff + j] = dist(keys[j], pm);
       }
 
-      let current = errorWith(restWithout(chosen, 0), chosen[0]);
+      const base = new Float64Array(H);
+      const curMin = new Float64Array(H);
+      for (let j = 0; j < H; j++) {
+        const b = universal !== -1 ? dist(keys[j], universal) : Infinity;
+        base[j] = b;
+        curMin[j] = b;
+      }
+
+      const chosen = new Int32Array(targetSlots);
+      const inChosen = new Uint8Array(M);
+      let chosenLen = 0;
+      while (chosenLen < targetSlots) {
+        let best = -1, bestErr = Infinity;
+        for (let m = 0; m < M; m++) {
+          if (inChosen[m]) continue;
+          const mOff = m * H;
+          let total = 0;
+          for (let j = 0; j < H; j++) {
+            const d = D[mOff + j];
+            total += fWts[j] * (d < curMin[j] ? d : curMin[j]);
+            if (total >= bestErr) break;
+          }
+          if (total < bestErr) { bestErr = total; best = m; }
+        }
+        if (best === -1) break;
+        chosen[chosenLen++] = best;
+        inChosen[best] = 1;
+        const bOff = best * H;
+        for (let j = 0; j < H; j++) {
+          const d = D[bOff + j];
+          if (d < curMin[j]) curMin[j] = d;
+        }
+      }
+      if (chosenLen === 0) return head;
+
+      // Track nearest + second-nearest distances per color so testing a slot swap is O(H) with no allocations
+      const best1 = new Float64Array(H);
+      const best2 = new Float64Array(H);
+      const owner1 = new Int32Array(H);
+      const recomputeBest = () => {
+        let total = 0;
+        for (let j = 0; j < H; j++) {
+          let b1 = base[j], b2 = Infinity, o1 = -1;
+          for (let s = 0; s < chosenLen; s++) {
+            const d = D[chosen[s] * H + j];
+            if (d < b1) { b2 = b1; b1 = d; o1 = s; }
+            else if (d < b2) { b2 = d; }
+          }
+          best1[j] = b1;
+          best2[j] = b2;
+          owner1[j] = o1;
+          total += fWts[j] * b1;
+        }
+        return total;
+      };
+
+      const rest = new Float64Array(H);
+      let current = recomputeBest();
       for (let round = 0, improved = true; improved && round < 8; round++) {
         improved = false;
-        for (let s = 0; s < chosen.length; s++) {
-          const rest = restWithout(chosen, s);
-          for (const c of cand) {
-            if (chosen.includes(c)) continue;
-            const e = errorWith(rest, c);
-            if (e < current - 1e-12) { current = e; chosen[s] = c; improved = true; }
+        for (let s = 0; s < chosenLen; s++) {
+          for (let j = 0; j < H; j++) {
+            rest[j] = owner1[j] === s ? best2[j] : best1[j];
+          }
+          let bestM = -1, bestErr = current - 1e-12;
+          for (let m = 0; m < M; m++) {
+            if (inChosen[m]) continue;
+            const mOff = m * H;
+            let total = 0;
+            for (let j = 0; j < H; j++) {
+              const d = D[mOff + j];
+              total += fWts[j] * (d < rest[j] ? d : rest[j]);
+              if (total >= bestErr) break;
+            }
+            if (total < bestErr) { bestErr = total; bestM = m; }
+          }
+          if (bestM !== -1) {
+            inChosen[chosen[s]] = 0;
+            chosen[s] = bestM;
+            inChosen[bestM] = 1;
+            current = recomputeBest();
+            improved = true;
           }
         }
       }
-      return head.concat(chosen.map((i) => pool[i]));
+
+      const out = head.slice();
+      for (let s = 0; s < chosenLen; s++) out.push(pool[cand[chosen[s]]]);
+      return out;
     };
 
     if (tilePalettes > 0) {
       // Farthest-first init: start from the global palette, then seed from the worst-served tile
-      const palettes = [buildPalette(global)];
+      const palettes = [buildPalette(globalIds, globalWts)];
       while (palettes.length < tilePalettes) {
         let worst = null, worstCost = 0;
         for (const t of tiles) {
           let c = Infinity;
-          for (const pal of palettes) c = Math.min(c, cost(t.hist, pal));
+          for (let p = 0; p < palettes.length; p++) {
+            const pc = cost(t.ids, t.wts, palettes[p]);
+            if (pc < c) c = pc;
+          }
           if (c > worstCost) { worstCost = c; worst = t; }
         }
         if (!worst) break;
-        palettes.push(buildPalette(worst.hist));
+        palettes.push(buildPalette(worst.ids, worst.wts));
       }
 
-      let assign = new Array(tiles.length).fill(-1);
+      const assign = new Int32Array(tiles.length).fill(-1);
+      const mergedCounts = new Int32Array(U);
+      const touched = new Int32Array(U);
       for (let iter = 0; iter < 8; iter++) {
         let changed = false;
-        tiles.forEach((t, i) => {
+        for (let i = 0; i < tiles.length; i++) {
+          const t = tiles[i];
           let best = 0, bestCost = Infinity;
-          palettes.forEach((pal, p) => {
-            const c = cost(t.hist, pal);
+          for (let p = 0; p < palettes.length; p++) {
+            const c = cost(t.ids, t.wts, palettes[p]);
             if (c < bestCost) { bestCost = c; best = p; }
-          });
+          }
           if (assign[i] !== best) { assign[i] = best; changed = true; }
-        });
+        }
         if (!changed) break;
-        palettes.forEach((pal, p) => {
-          const merged = new Map();
-          tiles.forEach((t, i) => {
-            if (assign[i] !== p) return;
-            for (const [key, n] of t.hist) merged.set(key, (merged.get(key) || 0) + n);
-          });
-          if (merged.size) palettes[p] = buildPalette(merged);
-        });
+        for (let p = 0; p < palettes.length; p++) {
+          let tCount = 0;
+          for (let i = 0; i < tiles.length; i++) {
+            if (assign[i] !== p) continue;
+            const ids = tiles[i].ids, wts = tiles[i].wts;
+            for (let j = 0; j < ids.length; j++) {
+              const id = ids[j];
+              if (mergedCounts[id] === 0) touched[tCount++] = id;
+              mergedCounts[id] += wts[j];
+            }
+          }
+          if (tCount > 0) {
+            const mIds = new Int32Array(tCount);
+            const mWts = new Int32Array(tCount);
+            for (let k = 0; k < tCount; k++) {
+              const id = touched[k];
+              mIds[k] = id;
+              mWts[k] = mergedCounts[id];
+              mergedCounts[id] = 0;
+            }
+            palettes[p] = buildPalette(mIds, mWts);
+          }
+        }
       }
-      tiles.forEach((t, i) => { t.pal = palettes[assign[i]]; });
+      for (let i = 0; i < tiles.length; i++) tiles[i].pal = palettes[assign[i]];
     } else {
       // With a shared backdrop, a tile that already fits still has to spend a slot on it
-      for (const t of tiles) t.pal = universal === null && !fg && t.hist.size <= tileColors ? null : buildPalette(t.hist);
+      for (const t of tiles) {
+        t.pal = universal === -1 && !fgIds && t.ids.length <= tileColors ? null : buildPalette(t.ids, t.wts);
+      }
     }
 
+    const remapKey = new Int32Array(U);
     for (const t of tiles) {
-      if (!t.pal || t.hist.size === 0) continue;
-      const remap = new Map();
-      for (const key of t.hist.keys()) {
-        let best = t.pal[0], bestD = Infinity;
-        for (const p of t.pal) {
-          const d = dist(key, p);
-          if (d < bestD) { bestD = d; best = p; }
+      if (!t.pal || t.ids.length === 0) continue;
+      const pal = t.pal, pLen = pal.length;
+      for (let j = 0; j < t.ids.length; j++) {
+        const id = t.ids[j];
+        let best = pal[0], bestD = dist(id, pal[0]);
+        for (let p = 1; p < pLen; p++) {
+          const d = dist(id, pal[p]);
+          if (d < bestD) { bestD = d; best = pal[p]; }
         }
-        remap.set(key, best);
+        remapKey[id] = idToKey[best];
       }
       for (let y = t.ty; y < Math.min(h, t.ty + th); y++) {
         for (let x = t.tx; x < Math.min(w, t.tx + tw); x++) {
           const i = (y * w + x) * 4;
           if (data[i + 3] === 0) continue;
-          const key = remap.get((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+          const key = remapKey[keyToId.get((data[i] << 16) | (data[i + 1] << 8) | data[i + 2])];
           data[i] = key >> 16;
           data[i + 1] = (key >> 8) & 255;
           data[i + 2] = key & 255;
@@ -4743,13 +4974,14 @@
       opts = {};
     }
 
-    const ditherType = opts.ditherType || (opts.paletteDither ? 'floyd' : 'none');
+    const requestedDither = opts.ditherType || (opts.paletteDither ? 'floyd' : 'none');
     let ditherAmount = 1.0;
     if (opts.ditherAmount !== undefined) {
       ditherAmount = Number(opts.ditherAmount);
-    } else if (ditherType !== 'none') {
+    } else if (requestedDither !== 'none') {
       ditherAmount = 0.8;
     }
+    const ditherType = ditherAmount <= 0 ? 'none' : requestedDither;
     const colorMetric = opts.colorMetric === 'redmean' ? 'redmean' : (opts.colorMetric === 'ciede2000' ? 'ciede2000' : 'oklab');
 
     const precomputed = precomputePaletteOklab(palette);
@@ -4763,6 +4995,16 @@
 
     // Nearest-match caches keyed by exact 24-bit color
     const oklabCache = new Map();
+    const palLen = precomputed.length;
+    const palL = new Float64Array(palLen);
+    const palA = new Float64Array(palLen);
+    const palB = new Float64Array(palLen);
+    for (let i = 0; i < palLen; i++) {
+      palL[i] = precomputed[i].L;
+      palA[i] = precomputed[i].a;
+      palB[i] = precomputed[i].b;
+    }
+    const tmpLab = new Float64Array(3);
 
     function closestOklabIdx(r, g, b) {
       const ir = Math.max(0, Math.min(255, Math.round(r)));
@@ -4771,12 +5013,16 @@
       const key = (ir << 16) | (ig << 8) | ib;
       const cached = oklabCache.get(key);
       if (cached !== undefined) return cached;
-      const [L, a, b_] = rgbToOklab(ir, ig, ib);
+      linearToLmsInto(sRGBtoLinear[ir], sRGBtoLinear[ig], sRGBtoLinear[ib], tmpLab);
+      lmsToOklabInto(tmpLab[0], tmpLab[1], tmpLab[2], tmpLab);
+      const L = tmpLab[0], a = tmpLab[1], b_ = tmpLab[2];
       let bestDist = Infinity;
       let bestIdx = 0;
-      for (let i = 0; i < precomputed.length; i++) {
-        const pal = precomputed[i];
-        const dist = colorDistOklabSq(L, a, b_, pal.L, pal.a, pal.b);
+      for (let i = 0; i < palLen; i++) {
+        const dL = L - palL[i];
+        const da = a - palA[i];
+        const db = b_ - palB[i];
+        const dist = dL * dL + da * da + db * db;
         if (dist < bestDist) {
           bestDist = dist;
           bestIdx = i;
@@ -4940,10 +5186,17 @@
         let plan = plans.get(key);
         if (plan) return plan;
 
-        const a = closestIdx(r, g, b) * 3;
-        const t0 = linPal[a] + ditherAmount * (sRGBtoLinear[r] - linPal[a]);
-        const t1 = linPal[a + 1] + ditherAmount * (sRGBtoLinear[g] - linPal[a + 1]);
-        const t2 = linPal[a + 2] + ditherAmount * (sRGBtoLinear[b] - linPal[a + 2]);
+        let t0, t1, t2;
+        if (ditherAmount >= 1.0) {
+          t0 = sRGBtoLinear[r];
+          t1 = sRGBtoLinear[g];
+          t2 = sRGBtoLinear[b];
+        } else {
+          const a = closestIdx(r, g, b) * 3;
+          t0 = linPal[a] + ditherAmount * (sRGBtoLinear[r] - linPal[a]);
+          t1 = linPal[a + 1] + ditherAmount * (sRGBtoLinear[g] - linPal[a + 1]);
+          t2 = linPal[a + 2] + ditherAmount * (sRGBtoLinear[b] - linPal[a + 2]);
+        }
         linearToLmsInto(t0, t1, t2, target);
         lmsToOklabInto(target[0], target[1], target[2], target);
 
@@ -5594,14 +5847,27 @@
       return buf;
     }
     const bg = hexToRgba(hexColor);
+    const bgR = bg[0], bgG = bg[1], bgB = bg[2], bgA = bg[3];
     const data = buf.data;
     const len = data.length;
     for (let i = 0; i < len; i += 4) {
-      if (data[i + 3] <= 0) {
-        data[i] = bg[0];
-        data[i + 1] = bg[1];
-        data[i + 2] = bg[2];
-        data[i + 3] = bg[3];
+      const a = data[i + 3];
+      if (a === 255) continue;
+      if (a === 0) {
+        data[i] = bgR;
+        data[i + 1] = bgG;
+        data[i + 2] = bgB;
+        data[i + 3] = bgA;
+      } else {
+        const sa = a / 255;
+        const da = (bgA / 255) * (1 - sa);
+        const outA = sa + da;
+        if (outA > 0) {
+          data[i] = Math.round((data[i] * sa + bgR * da) / outA);
+          data[i + 1] = Math.round((data[i + 1] * sa + bgG * da) / outA);
+          data[i + 2] = Math.round((data[i + 2] * sa + bgB * da) / outA);
+          data[i + 3] = Math.round(outA * 255);
+        }
       }
     }
     return buf;
@@ -6083,8 +6349,6 @@
       splitPos: 0.5,
       isDraggingSplit: false,
       peeking: false,
-      history: [],
-      historyIndex: -1,
       customPalette: null,
       customPaletteImageData: null
     };
@@ -6193,6 +6457,13 @@
       }
     }
 
+    function normalizeHexForPicker(str) {
+      const [r, g, b] = PixelatorEngine.hexToRgba(str);
+      return PixelatorEngine.rgbaToHex(r, g, b);
+    }
+
+    const stylePresetSelect = document.getElementById('stylePresetSelect');
+
     function getSettings() {
       const mode = paramPaletteMode.value;
       let activeCustomPalette = null;
@@ -6206,6 +6477,7 @@
       let bg = paramBgTransparent.checked ? '#00000000' : paramBgColorHex.value;
 
       return {
+        stylePreset: stylePresetSelect.value,
         pixelate: parseFloat(paramPixelate.value),
         downsampleMethod: paramDownsampleMethod.value,
         snapInteger: paramSnapInteger.checked,
@@ -6243,6 +6515,7 @@
     }
 
     function applySettings(s) {
+      if (s.stylePreset !== undefined) stylePresetSelect.value = s.stylePreset;
       if (s.pixelate !== undefined) paramPixelate.value = s.pixelate;
       if (s.downsampleMethod !== undefined) paramDownsampleMethod.value = s.downsampleMethod;
       if (s.snapInteger !== undefined) paramSnapInteger.checked = s.snapInteger;
@@ -6289,7 +6562,7 @@
       if (s.stroke !== undefined) paramStrokeType.value = s.stroke;
       if (s.strokeOpacity !== undefined) paramStrokeOpacity.value = s.strokeOpacity;
       if (s.strokeColor !== undefined) {
-        paramStrokeColor.value = s.strokeColor.slice(0, 7);
+        paramStrokeColor.value = normalizeHexForPicker(s.strokeColor);
         paramStrokeColorHex.value = s.strokeColor;
       }
       if (s.strokeFromPalette !== undefined) paramStrokeFromPalette.checked = s.strokeFromPalette;
@@ -6298,8 +6571,10 @@
       if (s.strokeOnColorsDiff !== undefined) paramStrokeOnColors.value = s.strokeOnColorsDiff;
       if (s.background !== undefined) {
         paramBgTransparent.checked = s.background === '#00000000' || s.background === 'transparent';
-        if (!paramBgTransparent.checked) {
-          paramBgColor.value = s.background.slice(0, 7);
+        if (paramBgTransparent.checked) {
+          paramBgColorHex.value = '#00000000';
+        } else {
+          paramBgColor.value = normalizeHexForPicker(s.background);
           paramBgColorHex.value = s.background;
         }
       }
@@ -6322,6 +6597,8 @@
       document.getElementById('retroPresetGroup').style.display = pMode === 'preset' ? 'flex' : 'none';
       document.getElementById('colorCountGroup').style.display = (pMode === 'adaptive' || pMode === 'mixed' || pMode === 'custom') ? 'flex' : 'none';
       document.getElementById('customPaletteGroup').style.display = pMode === 'custom' ? 'flex' : 'none';
+      document.getElementById('quantizerGroup').style.display = (pMode === 'preset' || pMode === 'web') ? 'none' : 'flex';
+      document.getElementById('smoothIterGroup').style.display = parseInt(paramSmooth.value, 10) > 0 ? 'flex' : 'none';
       ditherAmountGroup.style.display = paramDitherType.value === 'none' ? 'none' : 'flex';
       const tileOff = paramTileSize.value === '0';
       document.getElementById('tileColorsGroup').style.display = tileOff ? 'none' : 'flex';
@@ -6358,10 +6635,12 @@
 
       valSwatchCount.textContent = `${colors.length} colors`;
       colors.slice(0, 256).forEach(hex => {
-        const el = document.createElement('div');
+        const el = document.createElement('button');
+        el.type = 'button';
         el.className = 'swatch';
         el.style.backgroundColor = hex;
         el.title = hex;
+        el.setAttribute('aria-label', `Copy ${hex}`);
         el.dataset.hex = hex;
         paletteSwatchesContainer.appendChild(el);
       });
@@ -6383,6 +6662,25 @@
       renderTimer = setTimeout(performRender, 16);
     }
 
+    function showSpriteOnCanvas(canvas, res) {
+      canvas.width = res.subWidth;
+      canvas.height = res.subHeight;
+      canvas.style.width = `${res.outputWidth}px`;
+      canvas.style.height = `${res.outputHeight}px`;
+      canvas.getContext('2d').drawImage(res.subCanvas, 0, 0);
+    }
+
+    function syncSideCanvases() {
+      if (!state.sourceImage || !state.lastResult) return;
+      sideOriginalCanvas.width = state.sourceCanvas.width;
+      sideOriginalCanvas.height = state.sourceCanvas.height;
+      const soCtx = sideOriginalCanvas.getContext('2d');
+      soCtx.imageSmoothingEnabled = false;
+      soCtx.drawImage(state.sourceCanvas, 0, 0);
+
+      showSpriteOnCanvas(sideResultCanvas, state.lastResult);
+    }
+
     function performRender() {
       if (!state.sourceImage) return;
       const opts = getSettings();
@@ -6391,14 +6689,7 @@
 
       // Result canvases hold the sprite at 1:1 and are CSS-scaled to the output size, so every
       // sprite pixel is a uniform cell on screen (the grid overlay relies on this)
-      const showSprite = (canvas) => {
-        canvas.width = res.subWidth;
-        canvas.height = res.subHeight;
-        canvas.style.width = `${res.outputWidth}px`;
-        canvas.style.height = `${res.outputHeight}px`;
-        canvas.getContext('2d').drawImage(res.subCanvas, 0, 0);
-      };
-      showSprite(mainCanvas);
+      showSpriteOnCanvas(mainCanvas, res);
 
       // Update original source canvas for split comparison
       originalCanvas.width = res.outputWidth;
@@ -6409,13 +6700,7 @@
 
       // Side by side canvases
       if (state.viewMode === 'side') {
-        sideOriginalCanvas.width = state.sourceCanvas.width;
-        sideOriginalCanvas.height = state.sourceCanvas.height;
-        const soCtx = sideOriginalCanvas.getContext('2d');
-        soCtx.imageSmoothingEnabled = false;
-        soCtx.drawImage(state.sourceCanvas, 0, 0);
-
-        showSprite(sideResultCanvas);
+        syncSideCanvases();
       }
 
       // Update HUD metrics
@@ -6429,12 +6714,17 @@
       updateTransform();
     }
 
-    function loadImageFromSource(src, name) {
+    function loadImageFromSource(src, name, revokeOnDone = false) {
       const img = new Image();
+      const cleanup = () => {
+        if (revokeOnDone) URL.revokeObjectURL(src);
+      };
       img.onload = () => {
+        cleanup();
         state.sourceName = name;
+        exportFilenameCustomized = false;
         // A selected style preset fits its hardware screen; otherwise target ~256 px
-        const preset = PRESET_CONFIGS[document.getElementById('stylePresetSelect').value];
+        const preset = PRESET_CONFIGS[stylePresetSelect.value];
         const newPixelate = preset
           ? presetPixelate(preset, img.width, img.height)
           : PixelatorEngine.calculatePixelateFactor(img.width, img.height, 256);
@@ -6459,7 +6749,10 @@
         zoomFit(true, true);
         recordHistory(true);
       };
-      img.onerror = () => setStatusMessage("Couldn't open that file as an image.", 3000);
+      img.onerror = () => {
+        cleanup();
+        setStatusMessage("Couldn't open that file as an image.", 3000);
+      };
       img.src = src;
     }
 
@@ -6595,11 +6888,12 @@
       const sideContentW = w1 + w2;
 
       const isSide = forceSide || state.viewMode === 'side';
-      const contentW = isSide ? sideContentW : w1;
+      const contentW = isSide ? sideContentW : w2;
+      const contentH = isSide ? Math.max(h1, h2) : h2;
       // Title labels sit above the cards in screen space, so reserve viewport pixels for them
       const fitScale = isSide
-        ? Math.min((vpW - SIDE_GAP) / contentW, Math.max(1, vpH - 26) / Math.max(h1, h2))
-        : Math.min(vpW / contentW, vpH / h1);
+        ? Math.min((vpW - SIDE_GAP) / contentW, Math.max(1, vpH - 26) / contentH)
+        : Math.min(vpW / contentW, vpH / contentH);
 
       // Floor to integer percentage so zoom never exceeds viewport bounds
       const scale = Math.max(MIN_ZOOM, Math.min(32.0, Math.floor(fitScale * 100) / 100));
@@ -6666,7 +6960,7 @@
           gridCtx.moveTo(boxLeft, y);
           gridCtx.lineTo(boxRight, y);
         }
-        gridCtx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        gridCtx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
         gridCtx.lineWidth = 1;
         gridCtx.stroke();
       };
@@ -6782,20 +7076,26 @@
     // Mode Switcher Tabs
     document.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        document.querySelectorAll('.tab-btn').forEach(b => {
+          const isActive = b === btn;
+          b.classList.toggle('active', isActive);
+          b.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
         state.viewMode = btn.dataset.mode;
 
         if (state.viewMode === 'side') {
           canvasPanWrap.style.display = 'none';
           sideBySideWrap.style.display = 'flex';
+          syncSideCanvases();
         } else {
           canvasPanWrap.style.display = 'block';
           sideBySideWrap.style.display = 'none';
         }
 
+        if (!state.lastResult && state.sourceImage) {
+          performRender();
+        }
         updateSplitView();
-        triggerRender();
         zoomFit();
       });
     });
@@ -6832,9 +7132,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       },
       gbpocket: {
@@ -6850,9 +7150,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       },
       snes: {
@@ -6875,9 +7175,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       },
       nes: {
@@ -6898,9 +7198,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       },
       pico8: {
@@ -6916,9 +7216,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       },
       gbc: {
@@ -6939,9 +7239,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       },
       mastersystem: {
@@ -6961,9 +7261,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       },
       atari2600: {
@@ -6982,9 +7282,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       },
       vic20: {
@@ -7005,9 +7305,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       },
       greyscale: {
@@ -7023,9 +7323,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       },
       sticker: {
@@ -7066,9 +7366,9 @@
         refineEdges: 160,
         despeckle: false,
         smooth: 0,
-        smoothIter: 0,
+        smoothIter: 1,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         resize: false
       }
     };
@@ -7078,6 +7378,7 @@
         ? PixelatorEngine.calculatePixelateFactor(state.sourceImage.width, state.sourceImage.height, 256)
         : 4.0;
       return {
+        stylePreset: '',
         pixelate: defaultPixelate,
         downsampleMethod: 'point',
         snapInteger: true,
@@ -7102,7 +7403,7 @@
         smooth: 1,
         smoothIter: 2,
         stroke: 'none',
-        strokeOpacity: 0.0,
+        strokeOpacity: 1.0,
         strokeColor: '#000000',
         strokeFromPalette: false,
         strokeDiagonal: false,
@@ -7118,14 +7419,30 @@
       return Math.min(50, Math.max(1, Math.ceil(fit * 10) / 10));
     }
 
-    document.getElementById('stylePresetSelect').addEventListener('change', (e) => {
+    stylePresetSelect.addEventListener('change', (e) => {
       const val = e.target.value;
       const cfg = PRESET_CONFIGS[val];
       if (cfg) {
         const srcW = state.sourceCanvas ? state.sourceCanvas.width : 1024;
         const srcH = state.sourceCanvas ? state.sourceCanvas.height : 1024;
         // Integer snapping would shrink output well below the hardware screen, so presets turn it off
-        const settings = Object.assign({ snapInteger: false, pixelAspect: 1, colorDepth: 0, tileSize: 0, tileColors: 4, tilePalettes: 0, tileSharedColor: false, tileForeground: 0 }, cfg);
+        const settings = Object.assign({
+          stylePreset: val,
+          snapInteger: false,
+          pixelAspect: 1,
+          colorDepth: 0,
+          tileSize: 0,
+          tileColors: 4,
+          tilePalettes: 0,
+          tileSharedColor: false,
+          tileForeground: 0,
+          strokeColor: '#000000',
+          strokeFromPalette: false,
+          strokeDiagonal: false,
+          strokeCleanCorners: true,
+          strokeOnColorsDiff: 0.0,
+          background: '#00000000'
+        }, cfg);
         settings.pixelate = presetPixelate(cfg, srcW, srcH);
         delete settings.targetWidth;
         delete settings.targetHeight;
@@ -7185,6 +7502,7 @@
 
     function undo() {
       if (historyIndex > 0) {
+        clearTimeout(historyDebounceTimer);
         historyIndex--;
         isHistoryNavigating = true;
         applySettings(JSON.parse(historyStack[historyIndex]));
@@ -7195,6 +7513,7 @@
 
     function redo() {
       if (historyIndex < historyStack.length - 1) {
+        clearTimeout(historyDebounceTimer);
         historyIndex++;
         isHistoryNavigating = true;
         applySettings(JSON.parse(historyStack[historyIndex]));
@@ -7232,15 +7551,38 @@
       });
     }
 
+    function isAnyModalOpen() {
+      return [...document.querySelectorAll('.modal-backdrop')].some(m => m.style.display === 'flex');
+    }
+
+    function isTextInput(el) {
+      return !!(el && el.matches && el.matches('input[type="text"], input[type="number"], input[type="search"], input[type="email"], input[type="url"], input[type="password"], textarea, [contenteditable]'));
+    }
+
+    function closeMobileInspector() {
+      const insp = document.getElementById('inspector');
+      const backdrop = document.getElementById('inspectorBackdrop');
+      const btn = document.getElementById('btnInspector');
+      if (insp) insp.classList.remove('open');
+      if (backdrop) backdrop.classList.remove('open');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         document.querySelectorAll('.modal-backdrop').forEach(m => {
           m.style.display = 'none';
         });
+        const dd = document.getElementById('menuDropdown');
+        const bm = document.getElementById('btnMenu');
+        if (dd) dd.classList.remove('open');
+        if (bm) bm.setAttribute('aria-expanded', 'false');
+        closeMobileInspector();
         return;
       }
 
-      if (e.target && e.target.matches && e.target.matches('input, textarea, select')) return;
+      if (isAnyModalOpen()) return;
+      if (isTextInput(e.target)) return;
 
       if (e.ctrlKey || e.metaKey) {
         if (e.key.toLowerCase() === 'z') {
@@ -7265,6 +7607,7 @@
         e.preventDefault();
         openModal('hotkeysModal');
       } else if (e.key === ' ' && state.viewMode !== 'side') {
+        if (e.target && e.target.matches && e.target.matches('input[type="checkbox"], select')) return;
         // Also stops Space from clicking a focused button
         e.preventDefault();
         if (!state.peeking) {
@@ -7309,6 +7652,16 @@
       updateSplitView();
     });
 
+    window.addEventListener('blur', () => {
+      if (state.peeking) {
+        state.peeking = false;
+        updateSplitView();
+      }
+      state.isPanning = false;
+      state.isDraggingSplit = false;
+      pinch.clear();
+    });
+
     // Pixelate slider drags snap to 0.5; typed input/history keep 0.1 fidelity
     // (registered before the generic inputs handler so the snapped value is what renders)
     paramPixelate.addEventListener('input', () => {
@@ -7347,9 +7700,6 @@
         recordHistory(false);
       });
       input.addEventListener('change', () => {
-        if (input === paramQuantizerMethod && state.customPaletteImageData) {
-          reextractCustomPalette();
-        }
         recordHistory(true);
       });
     });
@@ -7382,8 +7732,12 @@
       triggerRender();
       recordHistory(false);
     });
+    paramStrokeColor.addEventListener('change', () => {
+      recordHistory(true);
+    });
     paramStrokeColorHex.addEventListener('change', () => {
-      paramStrokeColor.value = paramStrokeColorHex.value.slice(0, 7);
+      const norm = normalizeHexForPicker(paramStrokeColorHex.value);
+      paramStrokeColor.value = norm;
       triggerRender();
       recordHistory(true);
     });
@@ -7394,18 +7748,29 @@
       triggerRender();
       recordHistory(false);
     });
+    paramBgColor.addEventListener('change', () => {
+      recordHistory(true);
+    });
     paramBgColorHex.addEventListener('change', () => {
-      paramBgColor.value = paramBgColorHex.value.slice(0, 7);
-      paramBgTransparent.checked = false;
+      const raw = paramBgColorHex.value.trim().toLowerCase();
+      if (raw === '#00000000' || raw === 'transparent') {
+        paramBgTransparent.checked = true;
+        paramBgColorHex.value = '#00000000';
+      } else {
+        paramBgColor.value = normalizeHexForPicker(paramBgColorHex.value);
+        paramBgTransparent.checked = false;
+      }
       triggerRender();
       recordHistory(true);
     });
     paramBgTransparent.addEventListener('change', () => {
       if (paramBgTransparent.checked) {
         paramBgColorHex.value = '#00000000';
-        triggerRender();
-        recordHistory(true);
+      } else {
+        paramBgColorHex.value = paramBgColor.value + 'ff';
       }
+      triggerRender();
+      recordHistory(true);
     });
 
     // Inspector segment switching
@@ -7413,7 +7778,11 @@
     const inspectorPanels = document.querySelectorAll('.inspector-panel');
     segButtons.forEach(btn => {
       btn.addEventListener('click', () => {
-        segButtons.forEach(b => b.classList.toggle('active', b === btn));
+        segButtons.forEach(b => {
+          const isActive = b === btn;
+          b.classList.toggle('active', isActive);
+          b.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
         const name = btn.getAttribute('data-segment');
         inspectorPanels.forEach(p => {
           p.classList.toggle('active', p.getAttribute('data-panel') === name);
@@ -7424,9 +7793,8 @@
     // Shared by file open, drop and paste
     function openImageFile(file) {
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (evt) => loadImageFromSource(evt.target.result, file.name.replace(/\.[^.]+$/, '') || 'image');
-      reader.readAsDataURL(file);
+      const url = URL.createObjectURL(file);
+      loadImageFromSource(url, file.name.replace(/\.[^.]+$/, '') || 'image', true);
     }
 
     // Open file triggers
@@ -7442,8 +7810,9 @@
 
     // Reset Defaults
     document.getElementById('btnReset').onclick = () => {
+      paramBgColor.value = '#000000';
       applySettings(getDefaultSettings());
-      document.getElementById('stylePresetSelect').value = '';
+      stylePresetSelect.value = '';
       retroPaletteSelect.value = 'GAMEBOY';
       updateLabels();
       zoomFit();
@@ -7489,63 +7858,107 @@
     // Custom Palette Upload
     document.getElementById('btnUploadPalette').onclick = () => document.getElementById('paletteFileInput').click();
     document.getElementById('paletteFileInput').onchange = (e) => {
-      if (e.target.files && e.target.files[0]) {
-        const file = e.target.files[0];
-        const reader = new FileReader();
-        reader.onload = (evt) => {
-          const pImg = new Image();
-          pImg.onload = () => {
-            const maxDim = 1024;
-            let tw = pImg.width;
-            let th = pImg.height;
-            if (tw > maxDim || th > maxDim) {
-              const ratio = Math.min(maxDim / tw, maxDim / th);
-              tw = Math.max(1, Math.round(tw * ratio));
-              th = Math.max(1, Math.round(th * ratio));
-            }
-            const pCanvas = document.createElement('canvas');
-            pCanvas.width = tw;
-            pCanvas.height = th;
-            const pCtx = pCanvas.getContext('2d');
-            pCtx.imageSmoothingEnabled = false;
-            pCtx.drawImage(pImg, 0, 0, tw, th);
-            const pData = pCtx.getImageData(0, 0, tw, th);
-            state.customPaletteImageData = pData;
-            const qMethod = paramQuantizerMethod ? paramQuantizerMethod.value : 'wu';
-            const colors = PixelatorEngine.extractPalette(pData, 256, qMethod);
-            state.customPalette = colors;
-            paramPaletteMode.value = 'custom';
-            paramColors.max = Math.max(2, colors.length);
-            paramColors.value = colors.length;
-            updateLabels();
-            triggerRender();
-            recordHistory(true);
-            const opt = paramQuantizerMethod && paramQuantizerMethod.options
-              ? paramQuantizerMethod.options[paramQuantizerMethod.selectedIndex]
-              : null;
-            const optText = opt ? opt.text : qMethod;
-            setStatusMessage(`Extracted ${colors.length} colors using ${optText}`);
-          };
-          pImg.src = evt.target.result;
-        };
-        reader.readAsDataURL(file);
-      }
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      const pImg = new Image();
+      pImg.onload = () => {
+        URL.revokeObjectURL(url);
+        const maxDim = 1024;
+        let tw = pImg.width;
+        let th = pImg.height;
+        if (tw > maxDim || th > maxDim) {
+          const ratio = Math.min(maxDim / tw, maxDim / th);
+          tw = Math.max(1, Math.round(tw * ratio));
+          th = Math.max(1, Math.round(th * ratio));
+        }
+        const pCanvas = document.createElement('canvas');
+        pCanvas.width = tw;
+        pCanvas.height = th;
+        const pCtx = pCanvas.getContext('2d', { willReadFrequently: true });
+        pCtx.imageSmoothingEnabled = false;
+        pCtx.drawImage(pImg, 0, 0, tw, th);
+        const pData = pCtx.getImageData(0, 0, tw, th);
+        state.customPaletteImageData = pData;
+        const qMethod = paramQuantizerMethod ? paramQuantizerMethod.value : 'wu';
+        const colors = PixelatorEngine.extractPalette(pData, 256, qMethod);
+        state.customPalette = colors;
+        paramPaletteMode.value = 'custom';
+        paramColors.max = Math.max(2, colors.length);
+        paramColors.value = colors.length;
+        updateLabels();
+        triggerRender();
+        recordHistory(true);
+        const opt = paramQuantizerMethod && paramQuantizerMethod.options
+          ? paramQuantizerMethod.options[paramQuantizerMethod.selectedIndex]
+          : null;
+        const optText = opt ? opt.text : qMethod;
+        setStatusMessage(`Extracted ${colors.length} colors using ${optText}`);
+      };
+      pImg.onerror = () => {
+        URL.revokeObjectURL(url);
+        setStatusMessage("Couldn't open that file as an image.", 3000);
+      };
+      pImg.src = url;
     };
 
     // --- Export Modal Controller ---
     const exportModal = document.getElementById('exportModal');
+    const exportScaleSelect = document.getElementById('exportScaleSelect');
     const exportFormatSelect = document.getElementById('exportFormatSelect');
     const exportQuality = document.getElementById('exportQuality');
     const valExportQuality = document.getElementById('valExportQuality');
+    const valExportDim = document.getElementById('valExportDim');
     const exportFilenameInput = document.getElementById('exportFilenameInput');
+    const btnDownload = document.getElementById('btnDownload');
+    const btnCopyClipboard = document.getElementById('btnCopyClipboard');
     const EXPORT_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+    const MAX_EXPORT_SIDE = 16384;
+    const MAX_EXPORT_PIXELS = 100000000;
+    let exportFilenameCustomized = false;
+
+    function getExportDimensions() {
+      if (!state.lastResult) return { w: 0, h: 0 };
+      const scaleMode = exportScaleSelect.value;
+      if (scaleMode === 'native') {
+        return { w: state.lastResult.subWidth, h: state.lastResult.subHeight };
+      }
+      if (scaleMode === 'original') {
+        return { w: state.lastResult.origWidth, h: state.lastResult.origHeight };
+      }
+      const mult = parseInt(scaleMode, 10);
+      return { w: state.lastResult.subWidth * mult, h: state.lastResult.subHeight * mult };
+    }
+
+    function updateExportDimensions() {
+      const { w, h } = getExportDimensions();
+      const tooLarge = w > MAX_EXPORT_SIDE || h > MAX_EXPORT_SIDE || (w * h) > MAX_EXPORT_PIXELS;
+      if (valExportDim) {
+        valExportDim.textContent = tooLarge ? `${w} × ${h} px (too large)` : `${w} × ${h} px`;
+      }
+      btnDownload.disabled = tooLarge;
+      btnCopyClipboard.disabled = tooLarge;
+    }
 
     function updateExportForm() {
       const format = exportFormatSelect.value;
+      const ext = EXPORT_EXT[format];
       document.getElementById('exportQualityGroup').style.display = format === 'image/png' ? 'none' : 'flex';
       valExportQuality.value = exportQuality.value;
-      exportFilenameInput.value = `${state.sourceName}_pixel.${EXPORT_EXT[format]}`;
+      if (exportFilenameCustomized && exportFilenameInput.value.trim()) {
+        const base = exportFilenameInput.value.trim().replace(/\.(png|jpe?g|webp)$/i, '');
+        exportFilenameInput.value = `${base}.${ext}`;
+      } else {
+        exportFilenameInput.value = `${state.sourceName}_pixel.${ext}`;
+      }
+      updateExportDimensions();
     }
+
+    exportFilenameInput.addEventListener('input', () => {
+      exportFilenameCustomized = exportFilenameInput.value.trim().length > 0;
+    });
+    exportScaleSelect.addEventListener('change', updateExportDimensions);
 
     document.getElementById('btnExportModal').onclick = () => {
       updateExportForm();
@@ -7564,7 +7977,7 @@
 
     function getExportCanvas() {
       if (!state.lastResult) return mainCanvas;
-      const scaleMode = document.getElementById('exportScaleSelect').value;
+      const scaleMode = exportScaleSelect.value;
       const sub = state.lastResult.subCanvas;
       const origW = state.lastResult.origWidth;
       const origH = state.lastResult.origHeight;
@@ -7591,21 +8004,30 @@
       return domCanvas;
     }
 
-    document.getElementById('btnDownload').onclick = () => {
+    btnDownload.onclick = () => {
       const expCanvas = getExportCanvas();
       const format = exportFormatSelect.value;
       const filename = exportFilenameInput.value || `${state.sourceName}_pixel.${EXPORT_EXT[format]}`;
+      const quality = parseInt(exportQuality.value, 10) / 100;
 
-      const link = document.createElement('a');
-      link.download = filename;
-      link.href = expCanvas.toDataURL(format, parseInt(exportQuality.value, 10) / 100);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      exportModal.style.display = 'none';
+      expCanvas.toBlob((blob) => {
+        if (!blob) {
+          setStatusMessage('Export failed — image may be too large for this browser.', 3000);
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.download = filename;
+        link.href = url;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        exportModal.style.display = 'none';
+      }, format, quality);
     };
 
-    document.getElementById('btnCopyClipboard').onclick = async () => {
+    btnCopyClipboard.onclick = async () => {
       const expCanvas = getExportCanvas();
       // Safari only allows the write during the click itself, so it gets the blob as a promise
       const blob = new Promise(resolve => expCanvas.toBlob(resolve, 'image/png'));
@@ -7645,60 +8067,78 @@
     if (btnMenu && menuDropdown) {
       btnMenu.onclick = (e) => {
         e.stopPropagation();
-        menuDropdown.classList.toggle('open');
+        const isOpen = menuDropdown.classList.toggle('open');
+        btnMenu.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
       };
       document.addEventListener('click', (e) => {
-        if (!menuDropdown.contains(e.target)) menuDropdown.classList.remove('open');
+        if (!menuDropdown.contains(e.target)) {
+          menuDropdown.classList.remove('open');
+          btnMenu.setAttribute('aria-expanded', 'false');
+        }
       });
       menuDropdown.querySelectorAll('.dropdown-item').forEach(item => {
-        item.addEventListener('click', () => menuDropdown.classList.remove('open'));
+        item.addEventListener('click', () => {
+          menuDropdown.classList.remove('open');
+          btnMenu.setAttribute('aria-expanded', 'false');
+        });
       });
     }
 
     const btnInspector = document.getElementById('btnInspector');
     const inspectorEl = document.getElementById('inspector');
+    const inspectorBackdrop = document.getElementById('inspectorBackdrop');
     if (btnInspector && inspectorEl) {
-      btnInspector.onclick = () => inspectorEl.classList.toggle('open');
+      btnInspector.onclick = () => {
+        const isOpen = inspectorEl.classList.toggle('open');
+        if (inspectorBackdrop) inspectorBackdrop.classList.toggle('open', isOpen);
+        btnInspector.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      };
+    }
+    if (inspectorBackdrop) {
+      inspectorBackdrop.addEventListener('click', closeMobileInspector);
     }
 
     // Floating Help Tooltips
     const floatingTooltipEl = document.getElementById('floatingTooltip');
     if (floatingTooltipEl) {
+      const showTooltip = (tip) => {
+        const content = tip.getAttribute('data-tip');
+        if (!content) return;
+        floatingTooltipEl.textContent = content;
+        floatingTooltipEl.style.display = 'block';
+
+        const rect = tip.getBoundingClientRect();
+        let left = rect.right + 10;
+        let top = rect.top - 4;
+
+        const tipW = floatingTooltipEl.offsetWidth;
+        const tipH = floatingTooltipEl.offsetHeight;
+
+        if (left + tipW > window.innerWidth - 10) {
+          left = Math.max(10, rect.left - tipW - 10);
+        }
+        if (top + tipH > window.innerHeight - 10) {
+          top = Math.max(10, window.innerHeight - tipH - 10);
+        }
+
+        floatingTooltipEl.style.left = left + 'px';
+        floatingTooltipEl.style.top = top + 'px';
+      };
+      const hideTooltip = () => {
+        floatingTooltipEl.style.display = 'none';
+      };
+
       document.querySelectorAll('.help-tip').forEach(tip => {
-        tip.addEventListener('mouseenter', () => {
-          const content = tip.getAttribute('data-tip');
-          if (!content) return;
-          floatingTooltipEl.innerHTML = content;
-          floatingTooltipEl.style.display = 'block';
-
-          const rect = tip.getBoundingClientRect();
-          let left = rect.right + 10;
-          let top = rect.top - 4;
-
-          const tipW = floatingTooltipEl.offsetWidth;
-          const tipH = floatingTooltipEl.offsetHeight;
-
-          if (left + tipW > window.innerWidth - 10) {
-            left = Math.max(10, rect.left - tipW - 10);
-          }
-          if (top + tipH > window.innerHeight - 10) {
-            top = Math.max(10, window.innerHeight - tipH - 10);
-          }
-
-          floatingTooltipEl.style.left = left + 'px';
-          floatingTooltipEl.style.top = top + 'px';
-        });
-
-        tip.addEventListener('mouseleave', () => {
-          floatingTooltipEl.style.display = 'none';
-        });
+        tip.setAttribute('tabindex', '0');
+        tip.addEventListener('mouseenter', () => showTooltip(tip));
+        tip.addEventListener('mouseleave', hideTooltip);
+        tip.addEventListener('focus', () => showTooltip(tip));
+        tip.addEventListener('blur', hideTooltip);
       });
 
-      const inspectorScrollEl = document.getElementById('inspector');
+      const inspectorScrollEl = document.querySelector('.inspector-panels');
       if (inspectorScrollEl) {
-        inspectorScrollEl.addEventListener('scroll', () => {
-          floatingTooltipEl.style.display = 'none';
-        }, { passive: true });
+        inspectorScrollEl.addEventListener('scroll', hideTooltip, { passive: true });
       }
     }
 

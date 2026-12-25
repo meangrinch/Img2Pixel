@@ -115,7 +115,8 @@ def build(bump: str | None = None):
     # Ensure no unresolved placeholders remain
     remaining = [p for p in ['{{VERSION}}', '{{LOGO_B64}}', '{{SAMPLE_B64}}', '/* {{PALETTES_JSON}} */', '/* {{ENGINE_JS}} */'] if p in html]
     if remaining:
-        print(f"Warning: Unresolved placeholders in output: {remaining}", file=sys.stderr)
+        print(f"Error: Unresolved placeholders in output: {remaining}", file=sys.stderr)
+        sys.exit(1)
 
     # 6. Write outputs
     out_index = root_dir / 'index.html'

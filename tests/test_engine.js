@@ -1094,12 +1094,12 @@ if (typeof OffscreenCanvas === 'undefined') {
   }
 
   function zoomOut() {
-    state.zoom = Math.max(0.05, state.zoom * 0.8);
+    state.zoom = Math.max(0.01, state.zoom * 0.8);
     updateTransform();
   }
 
   function zoomAt(zoomFactor, clientX, clientY) {
-    const newZoom = Math.max(0.05, Math.min(32.0, state.zoom * zoomFactor));
+    const newZoom = Math.max(0.01, Math.min(32.0, state.zoom * zoomFactor));
     if (newZoom === state.zoom) return;
 
     if (viewportArea && typeof viewportArea.getBoundingClientRect === 'function') {
@@ -1138,10 +1138,10 @@ if (typeof OffscreenCanvas === 'undefined') {
   assert.strictEqual(state.panX, 100, 'PanX must remain 100 when over-zoomed');
   assert.strictEqual(state.panY, 75, 'PanY must remain 75 when over-zoomed');
 
-  // 14C: Min clamp (0.05) and under-zoom pan lock
-  state.zoom = 0.05;
+  // 14C: Min clamp (0.01) and under-zoom pan lock
+  state.zoom = 0.01;
   zoomAt(0.833, 400, 300);
-  assert.strictEqual(state.zoom, 0.05, 'Zoom must remain at 0.05');
+  assert.strictEqual(state.zoom, 0.01, 'Zoom must remain at 0.01');
   assert.strictEqual(state.panX, 100, 'PanX must remain locked when zoom is at min limit');
   assert.strictEqual(state.panY, 75, 'PanY must remain locked when zoom is at min limit');
 
@@ -1435,7 +1435,8 @@ console.log('Test 16: Palette Subsampling & Custom Palette Slicing');
 
   // Out-of-palette tones (purple on Game Boy Color) are judged by how the blend looks, not by linear-RGB
   // distance, which over-weights bright channels and lands visibly further off
-  const gbcPalette = require('../assets/palettes/palettes.json').GAMEBOY_COLOR;
+  const gbcPalette = require('../assets/palettes/palettes.json').GAMEBOY_COLOR_SAMPLE;
+  assert.ok(Array.isArray(gbcPalette) && gbcPalette.length > 0, 'GAMEBOY_COLOR_SAMPLE palette must exist');
   const purple = make(4, 4, () => [90, 70, 150, 255]);
   PixelatorEngine.quantize(purple, gbcPalette, { ditherType: 'bayer4', ditherAmount: 1 });
   const purpleErr = blendError(purple, [90, 70, 150]);
@@ -1672,6 +1673,47 @@ console.log('\n[Test] Hardware limits');
   setPixel(b, 3, 0, [9, 9, 9, 0]);
   assert.strictEqual(PixelatorEngine.countColors(b, 256), 2, 'alpha is ignored and fully transparent pixels are skipped');
   assert.strictEqual(PixelatorEngine.countColors(b, 1), 1, 'stops counting at the limit');
+  console.log('  Passed!');
+}
+
+{
+  console.log('Test: Audit regressions (addBackground alpha composite, median cut dedup, kmeans locked arrays, tile limit edge cases)');
+  // 1. addBackground composites semi-transparent pixels onto solid background
+  const semi = createBuffer(3, 1);
+  setPixel(semi, 0, 0, [0, 0, 0, 0]);     // transparent
+  setPixel(semi, 1, 0, [0, 0, 0, 128]);   // 50% black stroke over white -> mid grey, opaque
+  setPixel(semi, 2, 0, [200, 50, 50, 255]); // opaque
+  PixelatorEngine.addBackground(semi, '#ffffffff');
+  assert.deepStrictEqual(getPixel(semi, 0, 0), [255, 255, 255, 255], 'transparent becomes white');
+  const blended = getPixel(semi, 1, 0);
+  assert.strictEqual(blended[3], 255, 'semi-transparent pixel over opaque bg becomes opaque');
+  assert.ok(blended[0] >= 126 && blended[0] <= 129, `semi-transparent black over white should be ~127, got ${blended[0]}`);
+  assert.deepStrictEqual(getPixel(semi, 2, 0), [200, 50, 50, 255], 'opaque pixel unchanged');
+
+  // 2. buildMedianCutPalette must not emit duplicate or phantom colors on low-color buffers
+  const smallSolid = createBuffer(2, 2, [255, 0, 0, 255]);
+  const medSmall = PixelatorEngine.buildMedianCutPalette(smallSolid, 8);
+  assert.deepStrictEqual(medSmall, [[255, 0, 0]], 'small solid buffer returns 1 unique color, not 4 duplicates');
+
+  const skewed = createBuffer(10, 10, [0, 0, 0, 255]);
+  for (let i = 80; i < 100; i++) setPixel(skewed, i % 10, Math.floor(i / 10), [10, 0, 0, 255]);
+  const medSkewed = PixelatorEngine.buildMedianCutPalette(skewed, 4);
+  assert.strictEqual(medSkewed.length, 2, `2-color skewed buffer should return 2 colors, got ${JSON.stringify(medSkewed)}`);
+
+  // 3. buildKMeansPalette handles array-form lockedColors on empty samples
+  const emptyLocked = PixelatorEngine.buildKMeansPalette([], 4, [[255, 10, 20]]);
+  assert.deepStrictEqual(emptyLocked, [[255, 10, 20]], 'empty samples with array lockedColors must return valid RGB');
+
+  // 4. limitTileColors handles tileColors=1 with sharedColor=true and fg=[universal] cleanly
+  const singleSlot = createBuffer(4, 2, [255, 0, 0, 255]);
+  setPixel(singleSlot, 3, 1, [0, 0, 255, 255]);
+  PixelatorEngine.limitTileColors(singleSlot, 2, 1, 0, true);
+  assert.deepStrictEqual(getPixel(singleSlot, 3, 1), [255, 0, 0, 255], '1 color per tile with shared backdrop remaps all to backdrop');
+
+  const fgOnlyUniversal = createBuffer(4, 2, [255, 0, 0, 255]);
+  setPixel(fgOnlyUniversal, 3, 1, [0, 0, 255, 255]);
+  PixelatorEngine.limitTileColors(fgOnlyUniversal, 2, 2, 0, true, ['#ff0000']);
+  assert.deepStrictEqual(getPixel(fgOnlyUniversal, 3, 1), [255, 0, 0, 255], 'fg containing only universal backdrop remaps safely');
   console.log('  Passed!');
 }
 
